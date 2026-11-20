@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef, useEffect } from 'react'
 import {
   LayoutDashboard,
   Activity,
@@ -46,6 +47,7 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarSeparator,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import {
   Collapsible,
@@ -79,6 +81,7 @@ const menuGroups: MenuGroup[] = [
           { id: 'availability', label: 'Availability Mesin', icon: CircleDot },
           { id: 'performance', label: 'Performance Mesin', icon: TrendingUp },
           { id: 'quality', label: 'Quality', icon: ShieldCheck },
+          { id: 'energy-monitoring', label: 'Energy Monitoring', icon: Zap },
         ],
       },
     ],
@@ -97,7 +100,6 @@ const menuGroups: MenuGroup[] = [
     items: [
       { id: 'historical-data', label: 'Historical Data', icon: Clock },
       { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-      { id: 'energy-monitoring', label: 'Energy Monitoring', icon: Zap },
       { id: 'oee', label: 'OEE', icon: Gauge },
       { id: 'reports', label: 'Reports', icon: FileText },
     ],
@@ -116,11 +118,6 @@ const menuGroups: MenuGroup[] = [
       { id: 'devices', label: 'Devices', icon: MonitorSmartphone },
       { id: 'gateways', label: 'Gateways', icon: Radio },
       { id: 'firmware-ota', label: 'Firmware / OTA', icon: RefreshCw },
-    ],
-  },
-  {
-    label: 'ADMINISTRATION',
-    items: [
       { id: 'users', label: 'Users', icon: Users },
       { id: 'sites', label: 'Sites', icon: Building2 },
       { id: 'roles-permissions', label: 'Roles & Permissions', icon: Shield },
@@ -132,20 +129,57 @@ const menuGroups: MenuGroup[] = [
 ]
 
 // Check if a pageId is a sub-item of Dashboard
-const DASHBOARD_SUB_IDS: PageId[] = ['availability', 'performance', 'quality']
+const DASHBOARD_SUB_IDS: PageId[] = ['availability', 'performance', 'quality', 'energy-monitoring']
 
 export function AppSidebar() {
   const { currentPage, setCurrentPage } = useNavigation()
   const alarms = useIIoTStore((s) => s.alarms)
   const activeAlarmCount = alarms.filter((a) => a.status === 'active').length
+  const { setOpen, setOpenMobile, isMobile } = useSidebar()
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    }
+  }, [])
+
+  const handleMouseEnter = () => {
+    if (isMobile) return
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current)
+      hoverTimeoutRef.current = null
+    }
+    setOpen(true)
+  }
+
+  const handleMouseLeave = () => {
+    if (isMobile) return
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    hoverTimeoutRef.current = setTimeout(() => {
+      setOpen(false)
+    }, 150)
+  }
+
+  const handleSelectPage = (pageId: PageId) => {
+    setCurrentPage(pageId)
+    if (isMobile) {
+      setOpenMobile(false)
+    }
+  }
 
   // Determine if the dashboard group should be open (any sub-item is active)
   const isDashboardOpen = currentPage === 'dashboard' || DASHBOARD_SUB_IDS.includes(currentPage)
 
   return (
-    <Sidebar collapsible="icon" variant="inset">
-      <SidebarHeader className="px-3 py-4">
-        <div className="flex items-center gap-3 px-1">
+    <Sidebar
+      collapsible="icon"
+      variant="inset"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+    >
+      <SidebarHeader className="px-3 py-3 group-data-[collapsible=icon]:px-2">
+        <div className="flex items-center gap-3 px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">
             II
           </div>
@@ -160,9 +194,9 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarSeparator />
-      <SidebarContent className="px-2">
+      <SidebarContent className="px-2 py-2 group-data-[collapsible=icon]:px-1.5">
         {menuGroups.map((group, gi) => (
-          <SidebarGroup key={group.label} className={gi > 0 ? 'mt-1' : ''}>
+          <SidebarGroup key={group.label} className={gi > 0 ? 'mt-0.5' : ''}>
             <SidebarGroupLabel className="text-[10px] tracking-widest uppercase">
               {group.label}
             </SidebarGroupLabel>
@@ -187,13 +221,17 @@ export function AppSidebar() {
                           <CollapsibleTrigger asChild>
                             <SidebarMenuButton
                               isActive={isActive || isSubActive}
-                              onClick={() => setCurrentPage(item.id)}
+                              onClick={() => handleSelectPage(item.id)}
                               tooltip={item.label}
-                              className={(isActive || isSubActive) ? 'border-l-2 border-l-primary' : ''}
+                              className={
+                                isActive || isSubActive
+                                  ? 'border-l-2 border-l-primary group-data-[collapsible=icon]:border-l-0 group-data-[collapsible=icon]:bg-primary/15 group-data-[collapsible=icon]:text-primary'
+                                  : ''
+                              }
                             >
                               <Icon className="size-4" />
                               <span>{item.label}</span>
-                              <ChevronRight className="ml-auto size-3.5 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
+                              <ChevronRight className="ml-auto size-3.5 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90 group-data-[collapsible=icon]:hidden" />
                             </SidebarMenuButton>
                           </CollapsibleTrigger>
                           <CollapsibleContent>
@@ -205,7 +243,7 @@ export function AppSidebar() {
                                   <SidebarMenuSubItem key={sub.id}>
                                     <SidebarMenuSubButton
                                       isActive={isSubItemActive}
-                                      onClick={() => setCurrentPage(sub.id)}
+                                      onClick={() => handleSelectPage(sub.id)}
                                       className={isSubItemActive ? 'font-semibold' : ''}
                                     >
                                       <SubIcon className="size-3.5" />
@@ -226,9 +264,13 @@ export function AppSidebar() {
                     <SidebarMenuItem key={item.id}>
                       <SidebarMenuButton
                         isActive={isActive}
-                        onClick={() => setCurrentPage(item.id)}
+                        onClick={() => handleSelectPage(item.id)}
                         tooltip={item.label}
-                        className={isActive ? 'border-l-2 border-l-primary' : ''}
+                        className={
+                          isActive
+                            ? 'border-l-2 border-l-primary group-data-[collapsible=icon]:border-l-0 group-data-[collapsible=icon]:bg-primary/15 group-data-[collapsible=icon]:text-primary'
+                            : ''
+                        }
                       >
                         <Icon className="size-4" />
                         <span>{item.label}</span>
@@ -251,14 +293,14 @@ export function AppSidebar() {
                 })}
               </SidebarMenu>
             </SidebarGroupContent>
-            {gi < menuGroups.length - 1 && <SidebarSeparator className="mt-1" />}
+            {gi < menuGroups.length - 1 && <SidebarSeparator className="my-1.5" />}
           </SidebarGroup>
         ))}
       </SidebarContent>
-      <SidebarFooter className="p-3">
-        <div className="flex items-center gap-2 px-2 py-1.5 rounded-md bg-sidebar-accent/50 group-data-[collapsible=icon]:hidden">
-          <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse-dot" />
-          <span className="text-xs text-sidebar-foreground/70">System Online</span>
+      <SidebarFooter className="p-2.5">
+        <div className="flex items-center gap-2 px-2 py-1.5 rounded-md bg-sidebar-accent/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+          <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse-dot shrink-0" />
+          <span className="text-xs text-sidebar-foreground/70 group-data-[collapsible=icon]:hidden">System Online</span>
         </div>
       </SidebarFooter>
       <SidebarSeparator />

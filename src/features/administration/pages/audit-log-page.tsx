@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, Fragment } from 'react'
 import {
   ScrollText,
   Activity,
@@ -59,11 +59,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -724,65 +719,61 @@ export function AuditLogPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginatedEntries.map((entry, idx) => {
+                  paginatedEntries.map((entry) => {
                     const isExpanded = expandedRows.has(entry.id)
                     const actionCfg = ACTION_CONFIG[entry.actionType]
                     const catCfg = CATEGORY_CONFIG[entry.category]
                     return (
-                      <Collapsible
-                        key={entry.id}
-                        open={isExpanded}
-                        onOpenChange={() => toggleRow(entry.id)}
-                      >
-                        <CollapsibleTrigger asChild>
-                          <TableRow
-                            className={cn(
-                              'cursor-pointer hover:bg-muted/20 transition-colors duration-150 table-row-interactive zebra-row',
-                              isExpanded && 'bg-muted/10'
-                            )}
-                          >
-                            <TableCell className="py-3 w-8">
-                              {isExpanded
-                                ? <ChevronDown className="size-3.5 text-muted-foreground" />
-                                : <ChevronRight className="size-3.5 text-muted-foreground" />
-                              }
-                            </TableCell>
-                            <TableCell className="py-3 whitespace-nowrap">
-                              <span className="text-xs text-muted-foreground">
-                                {formatDistanceToNow(new Date(entry.timestamp), { addSuffix: true })}
-                              </span>
-                            </TableCell>
-                            <TableCell className="py-3">
-                              <span className={cn('text-sm font-medium', entry.user === 'System' ? 'text-muted-foreground/70' : 'text-foreground')}>{entry.user}</span>
-                            </TableCell>
-                            <TableCell className="py-3">
-                              <Badge variant="outline" className={cn('text-[10px] font-semibold px-2 py-0.5 badge-sharp', actionCfg.className)}>
-                                {actionCfg.label}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="py-3 hidden lg:table-cell">
-                              <Badge variant="outline" className={cn('text-[10px] px-2 py-0.5', catCfg.className)}>
-                                {catCfg.label}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="py-3 hidden md:table-cell">
-                              <span className="text-sm text-muted-foreground/80 max-w-[200px] truncate block">
-                                {entry.resource}
-                              </span>
-                            </TableCell>
-                            <TableCell className="py-3 hidden xl:table-cell">
-                              <span className="text-xs text-muted-foreground/60 max-w-[240px] truncate block">
-                                {entry.details}
-                              </span>
-                            </TableCell>
-                            <TableCell className="py-3 hidden lg:table-cell">
-                              <code className="text-[11px] text-muted-foreground/50 font-mono bg-muted/50 px-1.5 py-0.5 rounded">
-                                {entry.ipAddress}
-                              </code>
-                            </TableCell>
-                          </TableRow>
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
+                      <Fragment key={entry.id}>
+                        <TableRow
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleRow(entry.id)}
+                          className={cn(
+                            'cursor-pointer hover:bg-muted/20 transition-colors duration-150 table-row-interactive zebra-row',
+                            isExpanded && 'bg-muted/10'
+                          )}
+                        >
+                          <TableCell className="py-3 w-8">
+                            {isExpanded
+                              ? <ChevronDown className="size-3.5 text-muted-foreground" />
+                              : <ChevronRight className="size-3.5 text-muted-foreground" />
+                            }
+                          </TableCell>
+                          <TableCell className="py-3 whitespace-nowrap">
+                            <span className="text-xs text-muted-foreground">
+                              {formatDistanceToNow(new Date(entry.timestamp), { addSuffix: true })}
+                            </span>
+                          </TableCell>
+                          <TableCell className="py-3">
+                            <span className={cn('text-sm font-medium', entry.user === 'System' ? 'text-muted-foreground/70' : 'text-foreground')}>{entry.user}</span>
+                          </TableCell>
+                          <TableCell className="py-3">
+                            <Badge variant="outline" className={cn('text-[10px] font-semibold px-2 py-0.5 badge-sharp', actionCfg.className)}>
+                              {actionCfg.label}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="py-3 hidden lg:table-cell">
+                            <Badge variant="outline" className={cn('text-[10px] px-2 py-0.5', catCfg.className)}>
+                              {catCfg.label}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="py-3 hidden md:table-cell">
+                            <span className="text-sm text-muted-foreground/80 max-w-[200px] truncate block">
+                              {entry.resource}
+                            </span>
+                          </TableCell>
+                          <TableCell className="py-3 hidden xl:table-cell">
+                            <span className="text-xs text-muted-foreground/60 max-w-[240px] truncate block">
+                              {entry.details}
+                            </span>
+                          </TableCell>
+                          <TableCell className="py-3 hidden lg:table-cell">
+                            <code className="text-[11px] text-muted-foreground/50 font-mono bg-muted/50 px-1.5 py-0.5 rounded">
+                              {entry.ipAddress}
+                            </code>
+                          </TableCell>
+                        </TableRow>
+                        {isExpanded && (
                           <TableRow className="bg-muted/5 hover:bg-muted/5">
                             <TableCell colSpan={8} className="py-0">
                               <div className="px-4 py-3 animate-slide-up">
@@ -793,8 +784,8 @@ export function AuditLogPage() {
                               </div>
                             </TableCell>
                           </TableRow>
-                        </CollapsibleContent>
-                      </Collapsible>
+                        )}
+                      </Fragment>
                     )
                   })
                 )}

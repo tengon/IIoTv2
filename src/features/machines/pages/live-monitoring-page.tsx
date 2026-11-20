@@ -11,7 +11,6 @@ import {
   RotateCw,
   Zap,
   Gauge,
-  Signal,
   Activity,
   Wifi,
   WifiOff,
@@ -21,21 +20,18 @@ import {
   Minus,
   Maximize2,
   Database,
+  Search,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PageHeader } from '@/shared/components/page-header'
 import { useIIoTStore, type MachineStatus, type DeviceStatus } from '@/store/iiot'
 import { useMachinesQuery, useDevicesQuery } from '@/hooks/queries'
+import { useMeters } from '@/components/pems/use-pems-data'
+import { CardPowerModern01 } from '@/components/pems/card-power-modern-01'
 import { MachineDetailDialog } from '@/shared/components/machine-detail-dialog'
 import { HealthScoreRing } from '@/shared/components/health-score-ring'
 import { formatDistanceToNow } from 'date-fns'
@@ -390,6 +386,45 @@ export function LiveMonitoringPage() {
   // ── Server State (REST API — always available, no WS needed) ──
   const { data: serverMachinesRaw = [] } = useMachinesQuery()
   const { data: serverDevicesRaw = [] } = useDevicesQuery()
+  const { data: metersResp } = useMeters({}, 5000)
+  const [meterSearch, setMeterSearch] = useState('')
+  const [selectedArea, setSelectedArea] = useState<string>('all')
+
+  const powerMeters = useMemo(() => metersResp?.meters ?? [], [metersResp])
+  const meterAreas = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const m of powerMeters) {
+      if (!map.has(m.areaCode)) map.set(m.areaCode, m.areaName)
+    }
+    return Array.from(map.entries()).map(([code, name]) => ({ code, name }))
+  }, [powerMeters])
+
+  const filteredMeters = useMemo(() => {
+    const q = meterSearch.trim().toLowerCase()
+    return powerMeters.filter((m) => {
+      const matchArea = selectedArea === 'all' || m.areaCode === selectedArea
+      const matchSearch =
+        !q ||
+        m.assetName.toLowerCase().includes(q) ||
+        m.meterCode.toLowerCase().includes(q) ||
+        m.areaName.toLowerCase().includes(q) ||
+        m.assetCode.toLowerCase().includes(q) ||
+        (m.gatewayCode?.toLowerCase().includes(q) ?? false)
+      return matchArea && matchSearch
+    })
+  }, [powerMeters, meterSearch, selectedArea])
+
+  const powerSummary = useMemo(() => {
+    const online = filteredMeters.filter((m) => m.online).length
+    const totalKw = filteredMeters.reduce((sum, m) => sum + (m.online ? (m.live.kw ?? 0) : 0), 0)
+    const totalKwh = filteredMeters.reduce((sum, m) => sum + m.todayKwh, 0)
+    return {
+      online,
+      total: filteredMeters.length,
+      totalKw: Math.round(totalKw * 10) / 10,
+      totalKwh: Math.round(totalKwh * 10) / 10,
+    }
+  }, [filteredMeters])
 
   // Normalize server machines to match MachineStatus interface
   const serverMachines = useMemo(() =>
@@ -512,7 +547,7 @@ export function LiveMonitoringPage() {
         badge={isConnected ? 'STREAMING' : 'REST API'}
       />
 
-      {/* Connection Status Bar */}
+      {/* Connection Status Bar 
       <div className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border transition-all duration-300 animate-fade-in ${
         isConnected
           ? 'border-emerald-500/20 bg-emerald-500/5'
@@ -538,10 +573,10 @@ export function LiveMonitoringPage() {
             Server State fallback
           </span>
         )}
-      </div>
+      </div>*/}
 
       {/* Main content: Machines + Telemetry panel on desktop */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-6">
+      <div >
         {/* Left side: Machine Cards + Device Table */}
         <div className="space-y-6">
           {/* Machine Status Cards */}
@@ -577,97 +612,76 @@ export function LiveMonitoringPage() {
             )}
           </section>
 
-          {/* Device Telemetry Table */}
-          <section>
-            <div className="flex items-center gap-2.5 mb-4">
-              <Signal className="size-4 text-emerald-400" />
-              <h2 className="text-base font-semibold">Device Telemetry</h2>
-              <Badge variant="secondary" className="ml-auto text-[10px]">
-                {devices.length} devices
-              </Badge>
+          {/* Power and Energy Cards */}
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Zap className="size-4 text-amber-400" />
+              <h2 className="text-base font-semibold">Power and Energy</h2>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-400 font-mono">
+                  {powerSummary.online}/{powerSummary.total} online
+                </Badge>
+                <Badge variant="outline" className="text-[10px] border-amber-500/30 text-amber-400 font-mono">
+                  {powerSummary.totalKw.toLocaleString('id-ID')} kW
+                </Badge>
+                <Badge variant="secondary" className="text-[10px] font-mono">
+                  {powerSummary.totalKwh.toLocaleString('id-ID')} kWh today
+                </Badge>
+              </div>
             </div>
-            {devices.length === 0 ? (
+
+            {/* Search & Area Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1 max-w-xs">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+                <Input
+                  placeholder="Cari bagian, mesin, power meter, asset..."
+                  className="pl-8 h-8 text-xs"
+                  value={meterSearch}
+                  onChange={(e) => setMeterSearch(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={selectedArea === 'all' ? 'default' : 'outline'}
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() => setSelectedArea('all')}
+                >
+                  Semua ({powerMeters.length})
+                </Button>
+                {meterAreas.map((area) => (
+                  <Button
+                    key={area.code}
+                    type="button"
+                    size="sm"
+                    variant={selectedArea === area.code ? 'default' : 'outline'}
+                    className="h-7 px-2.5 text-[11px]"
+                    onClick={() => setSelectedArea(area.code)}
+                  >
+                    {area.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {filteredMeters.length === 0 ? (
               <Card className="py-12 flex flex-col items-center justify-center gap-2">
-                <Signal className="size-8 text-muted-foreground/40" />
-                <p className="text-sm text-muted-foreground">No devices detected</p>
+                <Zap className="size-8 text-muted-foreground/40" />
+                <p className="text-sm text-muted-foreground">Tidak ada power meter / asset ditemukan</p>
               </Card>
             ) : (
-              <Card className="py-0 gap-0 overflow-hidden">
-                <div className="max-h-96 overflow-y-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="hover:bg-transparent border-border/30">
-                        <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">Device</TableHead>
-                        <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">Type</TableHead>
-                        <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">Status</TableHead>
-                        <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">Last Metrics</TableHead>
-                        <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60 text-right">Signal</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {devices.map((device) => {
-                        const metricEntries = Object.entries(device.metrics)
-                        return (
-                          <TableRow key={device.id} className="border-border/20 transition-colors hover:bg-muted/20">
-                            <TableCell className="font-medium text-sm py-3">{device.name}</TableCell>
-                            <TableCell className="text-sm text-muted-foreground py-3">{device.type}</TableCell>
-                            <TableCell className="py-3">
-                              <div className="flex items-center gap-2">
-                                <div className={`size-2 rounded-full ${deviceStatusColors[device.status]}`} />
-                                <Badge
-                                  variant="outline"
-                                  className={`text-[10px] px-1.5 py-0 capitalize ${deviceStatusBadgeClass[device.status]}`}
-                                >
-                                  {device.status}
-                                </Badge>
-                              </div>
-                            </TableCell>
-                            <TableCell className="py-3">
-                              <div className="flex flex-wrap gap-x-3 gap-y-1">
-                                {metricEntries.length > 0 ? (
-                                  metricEntries.map(([key, val]) => (
-                                    <span key={key} className="text-xs font-mono text-muted-foreground">
-                                      <span className="text-foreground/50 text-[11px]">{key}:</span>{' '}
-                                      <span className="font-medium text-foreground/80">{typeof val === 'number' ? val.toFixed(1) : val}</span>
-                                    </span>
-                                  ))
-                                ) : (
-                                  <span className="text-xs text-muted-foreground">—</span>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right py-3">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <Signal className={`size-3.5 ${
-                                  device.status === 'online'
-                                    ? 'text-emerald-400'
-                                    : device.status === 'warning'
-                                      ? 'text-amber-400'
-                                      : 'text-muted-foreground'
-                                }`} />
-                                <span className={`text-xs font-medium ${
-                                  device.status === 'online'
-                                    ? 'text-emerald-400'
-                                    : device.status === 'warning'
-                                      ? 'text-amber-400'
-                                      : 'text-muted-foreground'
-                                }`}>
-                                  {device.status === 'online' ? 'Strong' : device.status === 'warning' ? 'Weak' : '—'}
-                                </span>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              </Card>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {filteredMeters.map((meter) => (
+                  <CardPowerModern01 key={meter.id} meter={meter} />
+                ))}
+              </div>
             )}
           </section>
         </div>
 
-        {/* Real-time Telemetry Panel (right side, desktop only) */}
+        {/* Real-time Telemetry Panel (right side, desktop only) 
         <aside className="hidden xl:block animate-slide-right">
           <div className="sticky top-[72px] space-y-3">
             <div className="flex items-center gap-2.5">
@@ -704,7 +718,7 @@ export function LiveMonitoringPage() {
               </ScrollArea>
             </Card>
           </div>
-        </aside>
+        </aside>*/}
       </div>
 
       {/* Machine Detail Dialog */}

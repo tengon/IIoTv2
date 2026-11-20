@@ -1,13 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-// Mock data matching the WebSocket service
-const alarms = [
-  { id: 'ALM-001', alarmId: 'ALM-20250101-001', severity: 'critical', source: 'CNC Lathe #1', message: 'Spindle temperature exceeds threshold (>80°C)', status: 'active', createdAt: new Date(Date.now() - 120000).toISOString() },
-  { id: 'ALM-002', alarmId: 'ALM-20250101-002', severity: 'warning', source: 'Flow Meter D1', message: 'Flow rate below minimum threshold', status: 'active', createdAt: new Date(Date.now() - 300000).toISOString() },
-  { id: 'ALM-003', alarmId: 'ALM-20250101-003', severity: 'warning', source: 'pH Sensor G1', message: 'Sensor communication lost', status: 'active', createdAt: new Date(Date.now() - 600000).toISOString() },
-  { id: 'ALM-004', alarmId: 'ALM-20250101-004', severity: 'info', source: 'Conveyor Belt #1', message: 'Scheduled maintenance in 2 hours', status: 'acknowledged', createdAt: new Date(Date.now() - 1800000).toISOString() },
-  { id: 'ALM-005', alarmId: 'ALM-20250101-005', severity: 'critical', source: 'Injection Molder #1', message: 'Hydraulic pressure drop detected', status: 'active', createdAt: new Date(Date.now() - 60000).toISOString() },
-]
+import { db } from '@/lib/db'
 
 export async function GET(request: NextRequest) {
   try {
@@ -16,20 +8,35 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status')
     const source = searchParams.get('source')
 
-    let filtered = [...alarms]
-
-    if (severity) {
-      filtered = filtered.filter((a) => a.severity === severity)
-    }
-    if (status) {
-      filtered = filtered.filter((a) => a.status === status)
-    }
+    const where: Record<string, unknown> = {}
+    if (severity && severity !== 'all') where.severity = severity
+    if (status && status !== 'all') where.status = status
     if (source) {
-      filtered = filtered.filter((a) => a.source.toLowerCase().includes(source.toLowerCase()))
+      where.source = { contains: source }
     }
 
-    return NextResponse.json({ data: filtered, total: filtered.length })
+    const rows = await db.alarm.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    })
+
+    const data = rows.map((a) => ({
+      id: a.id,
+      alarmId: a.alarmId,
+      severity: a.severity,
+      source: a.source,
+      message: a.message,
+      description: a.description,
+      status: a.status,
+      acknowledgedBy: a.acknowledgedBy,
+      acknowledgedAt: a.acknowledgedAt?.toISOString() ?? null,
+      resolvedAt: a.resolvedAt?.toISOString() ?? null,
+      createdAt: a.createdAt.toISOString(),
+    }))
+
+    return NextResponse.json({ data, total: data.length })
   } catch (error) {
+    console.error('[GET /api/alarms]', error)
     return NextResponse.json(
       { error: 'Failed to fetch alarms' },
       { status: 500 }
@@ -40,7 +47,37 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { alarmId } = body
+    const { alarmId, action = 'acknowledge', severity, source, message, description } = body
+
+    // Create new alarm if severity, source, and message are provided
+    if (action === 'create' || (severity && source && message && !alarmId)) {
+      const existing = await db.alarm.findMany({ select: { id: true } })
+      const maxNum = existing.reduce((max, a) => {
+        const match = a.id.match(/^ALM-(\d+)$/)
+        return match ? Math.max(max, parseInt(match[1], 10)) : max
+      }, 5)
+      const id = `ALM-${String(maxNum + 1).padStart(3, '0')}`
+      const code = `ALM-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(maxNum + 1).padStart(3, '0')}`
+
+      const created = await db.alarm.create({
+        data: {
+          id,
+          alarmId: code,
+          severity,
+          source,
+          message,
+          description: description || null,
+          status: 'active',
+        },
+      })
+
+      return NextResponse.json({
+        data: {
+          ...created,
+          createdAt: created.createdAt.toISOString(),
+        },
+      }, { status: 201 })
+    }
 
     if (!alarmId) {
       return NextResponse.json(
@@ -49,20 +86,41 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const alarm = alarms.find((a) => a.alarmId === alarmId || a.id === alarmId)
-    if (!alarm) {
+    const existing = await db.alarm.findFirst({
+      where: {
+        OR: [{ alarmId }, { id: alarmId }],
+      },
+    })
+
+    if (!existing) {
       return NextResponse.json(
         { error: 'Alarm not found' },
         { status: 404 }
       )
     }
 
-    alarm.status = 'acknowledged'
+    const updated = await db.alarm.update({
+      where: { id: existing.id },
+      data: {
+        status: action === 'resolve' ? 'resolved' : 'acknowledged',
+        acknowledgedBy: body.acknowledgedBy || 'Admin Operator',
+        acknowledgedAt: new Date(),
+        ...(action === 'resolve' ? { resolvedAt: new Date() } : {}),
+      },
+    })
 
-    return NextResponse.json({ data: alarm })
+    return NextResponse.json({
+      data: {
+        ...updated,
+        createdAt: updated.createdAt.toISOString(),
+        acknowledgedAt: updated.acknowledgedAt?.toISOString() ?? null,
+        resolvedAt: updated.resolvedAt?.toISOString() ?? null,
+      },
+    })
   } catch (error) {
+    console.error('[POST /api/alarms]', error)
     return NextResponse.json(
-      { error: 'Failed to acknowledge alarm' },
+      { error: 'Failed to update alarm' },
       { status: 500 }
     )
   }

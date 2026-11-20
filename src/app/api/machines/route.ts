@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 
-// Mock data matching the WebSocket service
-const machines = [
-  { id: 'MCH-001', name: 'CNC Lathe #1', type: 'CNC Machine', status: 'running', oee: 87.3, availability: 94.2, performance: 95.1, quality: 97.8, temperature: 42.5, rpm: 1200, power: 15.5, siteId: 'SITE-001' },
-  { id: 'MCH-002', name: 'CNC Mill #1', type: 'CNC Machine', status: 'running', oee: 82.1, availability: 91.5, performance: 88.7, quality: 99.2, temperature: 45.2, rpm: 800, power: 22.3, siteId: 'SITE-001' },
-  { id: 'MCH-003', name: 'Injection Molder #1', type: 'Injection Molding', status: 'warning', oee: 79.5, availability: 88.3, performance: 92.4, quality: 97.1, temperature: 185.4, rpm: 0, power: 35.2, siteId: 'SITE-001' },
-  { id: 'MCH-004', name: 'Conveyor Belt #1', type: 'Conveyor', status: 'running', oee: 91.2, availability: 96.8, performance: 95.3, quality: 99.5, temperature: 28.3, rpm: 60, power: 5.8, siteId: 'SITE-002' },
-  { id: 'MCH-005', name: 'Robot Arm #1', type: 'Robot', status: 'idle', oee: 85.7, availability: 93.1, performance: 90.8, quality: 98.4, temperature: 35.1, rpm: 0, power: 8.2, siteId: 'SITE-002' },
-  { id: 'MCH-006', name: 'Packaging Line #1', type: 'Packaging', status: 'running', oee: 88.9, availability: 95.6, performance: 92.7, quality: 98.9, temperature: 30.2, rpm: 120, power: 12.1, siteId: 'SITE-002' },
-]
+// Default runtime sensor values per machine for live display enrichment
+const defaultRuntimeByMachine: Record<string, { temperature: number; rpm: number; power: number }> = {
+  'MCH-001': { temperature: 42.5, rpm: 1200, power: 15.5 },
+  'MCH-002': { temperature: 45.2, rpm: 800, power: 22.3 },
+  'MCH-003': { temperature: 185.4, rpm: 0, power: 35.2 },
+  'MCH-004': { temperature: 28.3, rpm: 60, power: 5.8 },
+  'MCH-005': { temperature: 35.1, rpm: 0, power: 8.2 },
+  'MCH-006': { temperature: 30.2, rpm: 120, power: 12.1 },
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,25 +18,66 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status')
     const id = searchParams.get('id')
 
-    let filtered = [...machines]
-
     if (id) {
-      const machine = filtered.find((m) => m.id === id)
-      if (!machine) {
+      const m = await db.machine.findUnique({ where: { id } })
+      if (!m) {
         return NextResponse.json({ error: 'Machine not found' }, { status: 404 })
       }
-      return NextResponse.json({ data: machine })
+      const rt = defaultRuntimeByMachine[m.id] || { temperature: 32.0, rpm: 0, power: 10.0 }
+      return NextResponse.json({
+        data: {
+          id: m.id,
+          name: m.name,
+          type: m.machineType,
+          model: m.model,
+          manufacturer: m.manufacturer,
+          serialNumber: m.serialNumber,
+          status: m.status,
+          oee: m.oee,
+          availability: m.availability,
+          performance: m.performance,
+          quality: m.quality,
+          temperature: rt.temperature,
+          rpm: rt.rpm,
+          power: rt.power,
+          siteId: m.siteId,
+        },
+      })
     }
 
-    if (siteId) {
-      filtered = filtered.filter((m) => m.siteId === siteId)
-    }
-    if (status) {
-      filtered = filtered.filter((m) => m.status === status)
-    }
+    const where: Record<string, unknown> = {}
+    if (siteId) where.siteId = siteId
+    if (status && status !== 'all') where.status = status
 
-    return NextResponse.json({ data: filtered, total: filtered.length })
+    const rows = await db.machine.findMany({
+      where,
+      orderBy: { id: 'asc' },
+    })
+
+    const data = rows.map((m) => {
+      const rt = defaultRuntimeByMachine[m.id] || { temperature: 32.0, rpm: 0, power: 10.0 }
+      return {
+        id: m.id,
+        name: m.name,
+        type: m.machineType,
+        model: m.model,
+        manufacturer: m.manufacturer,
+        serialNumber: m.serialNumber,
+        status: m.status,
+        oee: m.oee,
+        availability: m.availability,
+        performance: m.performance,
+        quality: m.quality,
+        temperature: rt.temperature,
+        rpm: rt.rpm,
+        power: rt.power,
+        siteId: m.siteId,
+      }
+    })
+
+    return NextResponse.json({ data, total: data.length })
   } catch (error) {
+    console.error('[GET /api/machines]', error)
     return NextResponse.json(
       { error: 'Failed to fetch machines' },
       { status: 500 }
@@ -46,35 +88,117 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { name, type, status = 'idle' } = body
+    const {
+      name,
+      type,
+      machineType,
+      model = null,
+      manufacturer = null,
+      serialNumber = null,
+      status = 'idle',
+      siteId = 'SITE-001',
+    } = body
 
-    if (!name || !type) {
+    const resolvedType = type || machineType
+    if (!name || !resolvedType) {
       return NextResponse.json(
         { error: 'name and type are required' },
         { status: 400 }
       )
     }
 
-    const newMachine = {
-      id: `MCH-${String(machines.length + 1).padStart(3, '0')}`,
-      name,
-      type,
-      status,
-      oee: 0,
-      availability: 100,
-      performance: 100,
-      quality: 100,
-      temperature: 25,
-      rpm: 0,
-      power: 0,
-      siteId: 'SITE-001',
-    }
+    const existing = await db.machine.findMany({ select: { id: true } })
+    const maxNum = existing.reduce((max, m) => {
+      const match = m.id.match(/^MCH-(\d+)$/)
+      return match ? Math.max(max, parseInt(match[1], 10)) : max
+    }, 6)
+    const id = `MCH-${String(maxNum + 1).padStart(3, '0')}`
 
-    return NextResponse.json({ data: newMachine }, { status: 201 })
+    const created = await db.machine.create({
+      data: {
+        id,
+        name: name.trim(),
+        machineType: resolvedType,
+        model,
+        manufacturer,
+        serialNumber,
+        status,
+        oee: 85.0,
+        availability: 95.0,
+        performance: 92.0,
+        quality: 98.0,
+        siteId,
+      },
+    })
+
+    return NextResponse.json(
+      {
+        data: {
+          id: created.id,
+          name: created.name,
+          type: created.machineType,
+          status: created.status,
+          oee: created.oee,
+          availability: created.availability,
+          performance: created.performance,
+          quality: created.quality,
+          temperature: 28.0,
+          rpm: 0,
+          power: 5.0,
+          siteId: created.siteId,
+        },
+      },
+      { status: 201 }
+    )
   } catch (error) {
+    console.error('[POST /api/machines]', error)
     return NextResponse.json(
       { error: 'Failed to create machine' },
       { status: 500 }
     )
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { id, name, type, status, oee, availability, performance, quality } = body
+    if (!id) {
+      return NextResponse.json({ error: 'id is required' }, { status: 400 })
+    }
+
+    const updated = await db.machine.update({
+      where: { id },
+      data: {
+        ...(name !== undefined ? { name } : {}),
+        ...(type !== undefined ? { machineType: type } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(oee !== undefined ? { oee: Number(oee) } : {}),
+        ...(availability !== undefined ? { availability: Number(availability) } : {}),
+        ...(performance !== undefined ? { performance: Number(performance) } : {}),
+        ...(quality !== undefined ? { quality: Number(quality) } : {}),
+      },
+    })
+
+    return NextResponse.json({ data: updated })
+  } catch (error) {
+    console.error('[PATCH /api/machines]', error)
+    return NextResponse.json({ error: 'Failed to update machine' }, { status: 500 })
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url)
+    const id = searchParams.get('id')
+    if (!id) {
+      return NextResponse.json({ error: 'id is required' }, { status: 400 })
+    }
+
+    await db.machine.delete({ where: { id } })
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    console.error('[DELETE /api/machines]', error)
+    return NextResponse.json({ error: 'Failed to delete machine' }, { status: 500 })
   }
 }

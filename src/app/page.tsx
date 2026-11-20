@@ -68,7 +68,7 @@ export default function Home() {
   return (
     <div className="flex h-screen overflow-hidden">
       <CommandPalette />
-      <SidebarProvider>
+      <SidebarProvider defaultOpen={false}>
         <AppSidebar />
         <SidebarInset className="min-h-0">
           <AppTopbar />

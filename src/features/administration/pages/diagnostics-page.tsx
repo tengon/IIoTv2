@@ -37,6 +37,7 @@ import {
   Settings2,
   X,
   Trash2,
+  ArrowLeftRight,
 } from 'lucide-react'
 import {
   LineChart,
@@ -77,6 +78,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import PipelineTab from '@/components/pems/pipeline-tab'
 import {
   Table,
   TableBody,
@@ -135,13 +138,13 @@ interface ResourceMetric {
 function generateServices(): ServiceStatus[] {
   return [
     {
-      name: 'IIoT Gateway',
+      name: 'RabbitMQ MQTT Broker',
       icon: Radio,
       status: 'connected',
       uptime: '14d 6h 32m',
-      lastChecked: new Date(Date.now() - 8000),
-      responseTime: 12,
-      details: 'MQTT broker connected, 24 active sessions',
+      lastChecked: new Date(Date.now() - 4000),
+      responseTime: 5,
+      details: 'MQTT :1883 & AMQP :5672 (amq.topic), 5 active queues',
     },
     {
       name: 'WebSocket Server',
@@ -150,16 +153,16 @@ function generateServices(): ServiceStatus[] {
       uptime: '14d 6h 32m',
       lastChecked: new Date(Date.now() - 5000),
       responseTime: 8,
-      details: 'Socket.io v4, 18 subscriptions active',
+      details: 'Socket.io v4 (:3002), RabbitMQ MQTT bridge active',
     },
     {
-      name: 'Database',
+      name: 'TimescaleDB',
       icon: Database,
       status: 'healthy',
       uptime: '30d 2h 15m',
       lastChecked: new Date(Date.now() - 3000),
       responseTime: 3,
-      details: 'SQLite, 12.4 MB, 0 locked tables',
+      details: 'PostgreSQL 16 + Hypertables, 0 locked tables',
     },
     {
       name: 'Auth Service',
@@ -168,7 +171,7 @@ function generateServices(): ServiceStatus[] {
       uptime: '14d 6h 32m',
       lastChecked: new Date(Date.now() - 10000),
       responseTime: 18,
-      details: 'NextAuth v4, JWT sessions',
+      details: 'JWT HS256 HTTP-Only session cookies',
     },
     {
       name: 'Notification Service',
@@ -177,7 +180,7 @@ function generateServices(): ServiceStatus[] {
       uptime: '7d 18h 45m',
       lastChecked: new Date(Date.now() - 12000),
       responseTime: 22,
-      details: '3 pending alerts, 142 sent today',
+      details: 'Consuming iiot.alarms.queue, 142 alerts processed',
     },
     {
       name: 'Data Pipeline',
@@ -186,7 +189,7 @@ function generateServices(): ServiceStatus[] {
       uptime: '14d 6h 32m',
       lastChecked: new Date(Date.now() - 6000),
       responseTime: 15,
-      details: 'Processing 847 pts/min, 0 lag',
+      details: 'Consuming iiot.telemetry.queue, ~1,450 msg/min, 0 lag',
     },
   ]
 }
@@ -519,7 +522,20 @@ export function DiagnosticsPage() {
         }
       />
 
-      {/* ── System Health Overview (4 KPI cards) ──────────────────────── */}
+      <Tabs defaultValue="diagnostics" className="space-y-5">
+        <TabsList className="h-9">
+          <TabsTrigger value="diagnostics" className="text-xs gap-1.5 px-3">
+            <HeartPulse className="size-3.5" />
+            System Diagnostics
+          </TabsTrigger>
+          <TabsTrigger value="pipeline" className="text-xs gap-1.5 px-3">
+            <ArrowLeftRight className="size-3.5" />
+            Dual-Broker Pipeline
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="diagnostics" className="space-y-6 mt-0">
+          {/* ── System Health Overview (4 KPI cards) ──────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard
           icon={Activity}
@@ -1053,6 +1069,12 @@ export function DiagnosticsPage() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="pipeline" className="mt-0">
+          <PipelineTab />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

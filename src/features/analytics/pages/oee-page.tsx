@@ -436,7 +436,7 @@ export function OEEPage() {
 
       {/* ── Top Row: Overall OEE Score Gauge & 24h Trend ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* OEE Gauge */}
+        {/* OEE Gauge + OEE Calculation */}
         <Card className="chart-container-glass hover:border-border/60 transition-colors duration-300 animate-slide-up flex flex-col justify-between">
           <CardHeader className="pb-2 pt-5 px-5">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
@@ -449,7 +449,7 @@ export function OEEPage() {
           </CardHeader>
           <CardContent className="pt-2 flex flex-col items-center justify-center px-5 pb-5 flex-1">
             <OEEGauge value={displayOEE} />
-            <div className="flex items-center gap-2 mt-3 px-3 py-1.5 rounded-full bg-muted/40 border border-border/40">
+            <div className="flex items-center gap-2 mt-2 px-3 py-1 rounded-full bg-muted/40 border border-border/40">
               <Target className="h-3.5 w-3.5 text-muted-foreground" />
               <span className="text-xs text-muted-foreground">
                 Target: <span className="font-semibold text-foreground">{OEE_TARGET}%</span>{' '}
@@ -464,6 +464,57 @@ export function OEEPage() {
                 )}
               </span>
             </div>
+
+            {/* OEE = Availability × Performance × Quality Calculation */}
+            <div className="w-full mt-4 pt-3.5 border-t border-border/40">
+              <p className="text-[11px] text-muted-foreground text-center mb-2.5 font-medium">
+                OEE = Availability × Performance × Quality
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { key: 'A', label: 'Availability', value: overallA, color: C_GREEN },
+                  { key: 'P', label: 'Performance', value: overallP, color: C_CYAN },
+                  { key: 'Q', label: 'Quality', value: overallQ, color: C_ORANGE },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    className="rounded-lg border border-border/40 bg-muted/20 p-2 text-center"
+                  >
+                    <div className="flex items-center justify-center gap-1 mb-1">
+                      <span
+                        className="inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-mono font-bold"
+                        style={{ backgroundColor: `${item.color}20`, color: item.color }}
+                      >
+                        {item.key}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground truncate">
+                        {item.label}
+                      </span>
+                    </div>
+                    <p
+                      className="text-sm font-extrabold font-mono tabular-nums"
+                      style={{ color: item.color }}
+                    >
+                      {item.value.toFixed(1)}%
+                    </p>
+                    <div className="mt-1.5 h-1 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, item.value)}%`, backgroundColor: item.color }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-1.5 flex items-center justify-between text-xs font-mono">
+                <span className="text-[11px] text-muted-foreground">
+                  {overallA.toFixed(1)}% × {overallP.toFixed(1)}% × {overallQ.toFixed(1)}%
+                </span>
+                <span className="font-extrabold text-amber-500 dark:text-amber-400">
+                  = {displayOEE.toFixed(1)}%
+                </span>
+              </div>
+            </div>
           </CardContent>
         </Card>
 
@@ -474,7 +525,7 @@ export function OEEPage() {
           icon={TrendingUp}
           className="chart-container-glass animate-slide-up stagger-1 lg:col-span-2"
         >
-          <div className="h-[250px] w-full">
+          <div className="h-[340px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={oeeTrend24h}>
                 <defs>
@@ -499,87 +550,6 @@ export function OEEPage() {
             </ResponsiveContainer>
           </div>
         </ChartCard>
-      </div>
-
-      {/* A × P × Q = OEE Breakdown */}
-      <div className="animate-slide-up stagger-2">
-        <p className="text-xs text-muted-foreground mb-3 text-center">
-          OEE = Availability × Performance × Quality
-        </p>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <OEEComponentCard
-            label="Availability"
-            value={overallA}
-            icon={() => <span className="text-lg font-mono" style={{ color: C_GREEN }}>A</span>}
-            color={C_GREEN}
-          />
-          <span className="text-2xl font-bold text-muted-foreground shrink-0">×</span>
-          <OEEComponentCard
-            label="Performance"
-            value={overallP}
-            icon={() => <span className="text-lg font-mono" style={{ color: C_CYAN }}>P</span>}
-            color={C_CYAN}
-          />
-          <span className="text-2xl font-bold text-muted-foreground shrink-0">×</span>
-          <OEEComponentCard
-            label="Quality"
-            value={overallQ}
-            icon={() => <span className="text-lg font-mono" style={{ color: C_ORANGE }}>Q</span>}
-            color={C_ORANGE}
-          />
-          <span className="text-2xl font-bold text-muted-foreground shrink-0">=</span>
-          <OEEComponentCard
-            label="OEE Result"
-            value={displayOEE}
-            icon={() => <span className="text-lg font-mono" style={{ color: C_YELLOW }}>OEE</span>}
-            color={C_YELLOW}
-          />
-        </div>
-      </div>
-
-      {/* A×P×Q Sub-Metrics Panel */}
-      <div className="animate-slide-up stagger-3">
-        <p className="text-xs text-muted-foreground mb-3">Sub-Metric Health</p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {[
-            { label: 'Availability (A)', value: overallA, Icon: Clock, loss: Math.round((100 - overallA) * 10) / 10 },
-            { label: 'Performance (P)', value: overallP, Icon: Gauge, loss: Math.round((100 - overallP) * 10) / 10 },
-            { label: 'Quality (Q)', value: overallQ, Icon: ShieldCheck, loss: Math.round((100 - overallQ) * 10) / 10 },
-          ].map(({ label, value, Icon, loss }) => {
-            const sm = subMetricColor(value)
-            return (
-              <Card key={label} className="glass-card kpi-card-hover">
-                <CardContent className="p-5">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${sm.bgClass}`}>
-                        <Icon className="h-4 w-4" style={{ color: sm.color }} />
-                      </div>
-                      <span className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground/70">{label}</span>
-                    </div>
-                    <Badge className={`text-[10px] border-0 ${
-                      value >= 90 ? 'bg-emerald-500/15 text-emerald-400'
-                        : value >= 80 ? 'bg-amber-500/15 text-amber-400'
-                        : 'bg-red-500/15 text-red-400'
-                    }`}>
-                      {sm.label}
-                    </Badge>
-                  </div>
-                  <p className="text-2xl font-extrabold metric-value" style={{ color: sm.color }}>
-                    {value.toFixed(1)}%
-                  </p>
-                  <div className="mt-3">
-                    <Progress value={value} className={`h-2 ${sm.indicatorClass}`} />
-                  </div>
-                  <div className="card-divider" />
-                  <p className="kpi-subtext text-[11px]">
-                    OEE Loss Contribution: <span className="font-semibold text-red-400">-{loss.toFixed(1)}%</span>
-                  </p>
-                </CardContent>
-              </Card>
-            )
-          })}
-        </div>
       </div>
 
       {/* OEE Loss Analysis Section */}

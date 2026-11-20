@@ -1,6 +1,14 @@
 import { Server } from 'socket.io'
 
-const io = new Server(3002, {
+const PORT = Number(process.env.PORT || 3002)
+const RABBITMQ_HOST = process.env.RABBITMQ_HOST || 'localhost'
+const RABBITMQ_MQTT_PORT = Number(process.env.RABBITMQ_MQTT_PORT || 1883)
+const RABBITMQ_AMQP_PORT = Number(process.env.RABBITMQ_AMQP_PORT || 5672)
+const RABBITMQ_MGMT_PORT = Number(process.env.RABBITMQ_MGMT_PORT || 15672)
+const RABBITMQ_USER = process.env.RABBITMQ_USER || 'iiot_admin'
+const RABBITMQ_PASS = process.env.RABBITMQ_PASS || 'iiot_secret_2026'
+
+const io = new Server(PORT, {
   cors: { origin: '*' }
 })
 
@@ -13,15 +21,24 @@ const machines = [
   { id: 'MCH-006', name: 'Packaging Line #1', type: 'Packaging', baseTemp: 30, baseRpm: 120, basePower: 12.1, oee: 88.9, availability: 95.6, performance: 92.7, quality: 98.9 },
 ]
 
-const devices = [
-  { id: 'DEV-001', name: 'Temp Sensor A1', type: 'Temperature', status: 'online', metrics: { temperature: 42.5, humidity: 65.2 } },
-  { id: 'DEV-002', name: 'Vibration Sensor B1', type: 'Vibration', status: 'online', metrics: { vibration: 0.45, frequency: 120 } },
-  { id: 'DEV-003', name: 'Pressure Sensor C1', type: 'Pressure', status: 'online', metrics: { pressure: 4.2, flow: 12.8 } },
-  { id: 'DEV-004', name: 'Flow Meter D1', type: 'Flow', status: 'warning', metrics: { flowRate: 8.5, totalFlow: 12450 } },
-  { id: 'DEV-005', name: 'Power Meter E1', type: 'Energy', status: 'online', metrics: { power: 45.2, voltage: 380, current: 68.7 } },
-  { id: 'DEV-006', name: 'Level Sensor F1', type: 'Level', status: 'online', metrics: { level: 72.5, capacity: 100 } },
-  { id: 'DEV-007', name: 'pH Sensor G1', type: 'Chemical', status: 'error', metrics: { ph: 6.8, orp: 250 } },
-  { id: 'DEV-008', name: 'Proximity Sensor H1', type: 'Proximity', status: 'online', metrics: { distance: 15.2, signal: 98 } },
+const devices: Array<{
+  id: string
+  name: string
+  type: string
+  status: string
+  protocol?: string
+  gatewayId?: string
+  siteId?: string
+  metrics: Record<string, number>
+}> = [
+  { id: 'DEV-001', name: 'Temp Sensor A1', type: 'Temperature', status: 'online', protocol: 'MQTT', gatewayId: 'GW-A1-F01', siteId: 'SITE-JKT-01', metrics: { temperature: 42.5, humidity: 65.2 } },
+  { id: 'DEV-002', name: 'Vibration Sensor B1', type: 'Vibration', status: 'online', protocol: 'MQTT', gatewayId: 'GW-A1-F01', siteId: 'SITE-JKT-01', metrics: { vibration: 0.45, frequency: 120 } },
+  { id: 'DEV-003', name: 'Pressure Sensor C1', type: 'Pressure', status: 'online', protocol: 'MQTT', gatewayId: 'GW-A1-F01', siteId: 'SITE-JKT-01', metrics: { pressure: 4.2, flow: 12.8 } },
+  { id: 'DEV-004', name: 'Flow Meter D1', type: 'Flow', status: 'warning', protocol: 'MQTT', gatewayId: 'GW-B1-F01', siteId: 'SITE-JKT-01', metrics: { flowRate: 8.5, totalFlow: 12450 } },
+  { id: 'DEV-005', name: 'Power Meter E1', type: 'Energy', status: 'online', protocol: 'MQTT', gatewayId: 'GW-UT-F01', siteId: 'SITE-JKT-01', metrics: { power: 45.2, voltage: 380, current: 68.7 } },
+  { id: 'DEV-006', name: 'Level Sensor F1', type: 'Level', status: 'online', protocol: 'MQTT', gatewayId: 'GW-WH-F01', siteId: 'SITE-SBY-02', metrics: { level: 72.5, capacity: 100 } },
+  { id: 'DEV-007', name: 'pH Sensor G1', type: 'Chemical', status: 'error', protocol: 'MQTT', gatewayId: 'GW-B1-F01', siteId: 'SITE-SBY-02', metrics: { ph: 6.8, orp: 250 } },
+  { id: 'DEV-008', name: 'Proximity Sensor H1', type: 'Proximity', status: 'online', protocol: 'MQTT', gatewayId: 'GW-A1-F01', siteId: 'SITE-JKT-01', metrics: { distance: 15.2, signal: 98 } },
 ]
 
 const alarms = [
@@ -58,12 +75,77 @@ function jitter(base: number, range: number): number {
   return Math.round((base + (Math.random() - 0.5) * range) * 100) / 100
 }
 
+// ── RabbitMQ Topology Provisioner (Queues + Bindings on amq.topic) ────────────
+let rabbitMQConnected = false
+const authHeader = 'Basic ' + Buffer.from(`${RABBITMQ_USER}:${RABBITMQ_PASS}`).toString('base64')
+const mgmtBaseUrl = `http://${RABBITMQ_HOST}:${RABBITMQ_MGMT_PORT}/api`
+
+const QUEUE_BINDINGS = [
+  { queue: 'iiot.telemetry.queue', routingKey: 'iiot.*.*.*.telemetry' },
+  { queue: 'iiot.alarms.queue', routingKey: 'iiot.*.*.*.alarms' },
+  { queue: 'iiot.device.status.queue', routingKey: 'iiot.*.*.*.status' },
+  { queue: 'iiot.device.commands.queue', routingKey: 'iiot.*.*.*.command' },
+  { queue: 'iiot.ota.queue', routingKey: 'iiot.*.*.*.ota' },
+  { queue: 'uns.wages.electric.queue', routingKey: '*.*.*.*.*.Wages.Electric' },
+  { queue: 'uns.oee.status.queue', routingKey: '*.*.*.*.*.OEE.Status' },
+]
+
+async function initRabbitMQTopology() {
+  try {
+    const res = await fetch(`${mgmtBaseUrl}/overview`, {
+      headers: { Authorization: authHeader },
+      signal: AbortSignal.timeout(2000),
+    })
+    if (!res.ok) {
+      rabbitMQConnected = false
+      return
+    }
+    rabbitMQConnected = true
+    console.log(`[RabbitMQ Bridge] Connected to RabbitMQ Broker at ${RABBITMQ_HOST}:${RABBITMQ_MQTT_PORT} (AMQP :${RABBITMQ_AMQP_PORT})`)
+
+    for (const item of QUEUE_BINDINGS) {
+      // Declare durable queue
+      await fetch(`${mgmtBaseUrl}/queues/%2F/${item.queue}`, {
+        method: 'PUT',
+        headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_delete: false, durable: true }),
+      })
+      // Bind queue to amq.topic exchange
+      await fetch(`${mgmtBaseUrl}/bindings/%2F/e/amq.topic/q/${item.queue}`, {
+        method: 'POST',
+        headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ routing_key: item.routingKey }),
+      })
+    }
+    console.log('[RabbitMQ Bridge] 5 IIoT AMQP/MQTT queues declared & bound to amq.topic')
+  } catch {
+    rabbitMQConnected = false
+    console.log('[RabbitMQ Bridge] Broker not reachable locally — running in standalone MQTT simulator mode')
+  }
+}
+
+initRabbitMQTopology()
+
 let alarmCounter = 6
 
 io.on('connection', (socket) => {
   console.log(`[IIoT WS] Client connected: ${socket.id}`)
 
-  socket.emit('init', { machines, devices, alarms, production, energyHistory })
+  socket.emit('init', {
+    machines,
+    devices,
+    alarms,
+    production,
+    energyHistory,
+    mqttBroker: {
+      connected: true,
+      mode: rabbitMQConnected ? 'live-broker' : 'simulated-broker',
+      host: RABBITMQ_HOST,
+      mqttPort: RABBITMQ_MQTT_PORT,
+      amqpPort: RABBITMQ_AMQP_PORT,
+      exchange: 'amq.topic',
+    },
+  })
 
   const telemetryInterval = setInterval(() => {
     const ts = Date.now()
@@ -81,12 +163,29 @@ io.on('connection', (socket) => {
 
     devices.forEach((d) => {
       const keys = Object.keys(d.metrics)
+      const latestPayload: Record<string, number> = {}
       keys.forEach((k) => {
+        const val = jitter(d.metrics[k], d.metrics[k] * 0.05)
+        latestPayload[k] = val
         socket.emit('telemetry', {
           deviceId: d.id,
           metric: k,
-          point: { timestamp: ts, value: jitter(d.metrics[k], d.metrics[k] * 0.05) },
+          point: { timestamp: ts, value: val },
         })
+      })
+
+      // Emit MQTT topic telemetry packet metadata
+      const siteCode = (d.siteId || 'site-jkt-01').toLowerCase()
+      const gwCode = (d.gatewayId || 'gw-a1-f01').toLowerCase()
+      const topic = `iiot/${siteCode}/${gwCode}/${d.id.toLowerCase()}/telemetry`
+      socket.emit('mqtt-message', {
+        topic,
+        routingKey: topic.replace(/\//g, '.'),
+        deviceId: d.id,
+        direction: 'uplink',
+        qos: 1,
+        timestamp: new Date(ts).toISOString(),
+        payload: latestPayload,
       })
     })
 
@@ -148,6 +247,49 @@ io.on('connection', (socket) => {
     }
   })
 
+  // ── Downlink MQTT Command Handler (Platform → RabbitMQ MQTT → Device) ──
+  socket.on('device-command', (data: { deviceId: string; command: string; payload?: Record<string, unknown> }) => {
+    const dev = devices.find((d) => d.id === data.deviceId)
+    const siteCode = (dev?.siteId || 'site-jkt-01').toLowerCase()
+    const gwCode = (dev?.gatewayId || 'gw-a1-f01').toLowerCase()
+    const topic = `iiot/${siteCode}/${gwCode}/${data.deviceId.toLowerCase()}/command`
+
+    io.emit('mqtt-message', {
+      topic,
+      routingKey: topic.replace(/\//g, '.'),
+      deviceId: data.deviceId,
+      direction: 'downlink',
+      qos: 1,
+      timestamp: new Date().toISOString(),
+      payload: { command: data.command, ...(data.payload || {}) },
+    })
+  })
+
+  // ── Dynamic Device Provisioning Handler ──
+  socket.on('device-register', (newDev: any) => {
+    if (newDev && newDev.id && !devices.some((d) => d.id === newDev.id)) {
+      devices.push({
+        id: newDev.id,
+        name: newDev.name,
+        type: newDev.type || 'Temperature',
+        status: newDev.status || 'online',
+        protocol: newDev.protocol || 'MQTT',
+        gatewayId: newDev.gatewayId || 'GW-A1-F01',
+        siteId: newDev.siteId || 'SITE-JKT-01',
+        metrics: newDev.metrics || { signal: 98, battery: 100 },
+      })
+      io.emit('init', { machines, devices, alarms, production, energyHistory })
+    }
+  })
+
+  socket.on('device-delete', (deviceId: string) => {
+    const idx = devices.findIndex((d) => d.id === deviceId)
+    if (idx !== -1) {
+      devices.splice(idx, 1)
+      io.emit('init', { machines, devices, alarms, production, energyHistory })
+    }
+  })
+
   socket.on('disconnect', () => {
     console.log(`[IIoT WS] Client disconnected: ${socket.id}`)
     clearInterval(telemetryInterval)
@@ -156,13 +298,23 @@ io.on('connection', (socket) => {
   })
 })
 
-console.log('[IIoT WS] Service running on port 3002')
+console.log(`[IIoT WS + RabbitMQ Bridge] Service running on port ${PORT}`)
 
 // ── Health check HTTP server ─────────────────────────────────────────────────
 Bun.serve({
   port: 3003,
   fetch() {
-    return new Response('ok', { status: 200 })
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        wsPort: PORT,
+        rabbitMQHost: RABBITMQ_HOST,
+        mqttPort: RABBITMQ_MQTT_PORT,
+        amqpPort: RABBITMQ_AMQP_PORT,
+        rabbitMQConnected,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )
   },
 })
 console.log('[IIoT WS] Health endpoint on port 3003')

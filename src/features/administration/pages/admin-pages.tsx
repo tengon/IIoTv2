@@ -1,12 +1,14 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
-  Building2, Shield, Cog, Plus, MapPin, Clock,
+  Building2, Shield, Cog, Plus, MapPin, Clock, Search,
   LayoutGrid, List, Pencil, Eye, Bell, Globe, Database, Lock, Webhook,
   Sun, Moon, Monitor, AlertTriangle, Volume2, Trash2, Speaker,
 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/hooks/use-toast'
+import { useTheme } from 'next-themes'
 import { PageHeader } from '@/shared/components/page-header'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -40,6 +42,7 @@ interface Site {
   timezone: string
   deviceCount: number
   machineCount: number
+  gatewayCount?: number
   status: 'active' | 'inactive' | 'commissioning'
 }
 
@@ -57,15 +60,30 @@ const siteStatusConfig: Record<string, { color: string; bg: string; border: stri
 }
 
 export function SitesPage() {
+  const { toast } = useToast()
+  const queryClient = useQueryClient()
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards')
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | Site['status']>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [sites, setSites] = useState<Site[]>(mockSites)
   const [newSite, setNewSite] = useState({
     name: '',
     code: '',
     address: '',
     timezone: 'Asia/Jakarta',
+    status: 'active' as Site['status'],
+    deviceCount: 0,
+    machineCount: 0,
   })
+  const [editingSite, setEditingSite] = useState<Site | null>(null)
+  const [siteToDelete, setSiteToDelete] = useState<Site | null>(null)
+  const [isDeletingSite, setIsDeletingSite] = useState(false)
+  const storeDevices = useIIoTStore((s) => s.devices)
+  const setStoreDevices = useIIoTStore((s) => s.setDevices)
+  const storeMachines = useIIoTStore((s) => s.machines)
+  const setStoreMachines = useIIoTStore((s) => s.setMachines)
   const lastUpdate = useIIoTStore((s) => s.lastUpdate)
   const [lastUpdatedText, setLastUpdatedText] = useState('')
 
@@ -74,7 +92,7 @@ export function SitesPage() {
       const res = await fetch('/api/sites')
       if (res.ok) {
         const json = await res.json()
-        if (json.data && Array.isArray(json.data) && json.data.length > 0) {
+        if (json.data && Array.isArray(json.data)) {
           setSites(json.data)
         }
       }
@@ -84,7 +102,7 @@ export function SitesPage() {
   }
 
   useEffect(() => {
-    fetchSites()
+    void fetchSites()
   }, [])
 
   useEffect(() => {
@@ -98,8 +116,23 @@ export function SitesPage() {
     return () => clearInterval(interval)
   }, [lastUpdate])
 
+  const filteredSites = useMemo(() => {
+    return sites.filter((s) => {
+      const matchSearch =
+        !search ||
+        s.name.toLowerCase().includes(search.toLowerCase()) ||
+        s.code.toLowerCase().includes(search.toLowerCase()) ||
+        s.address.toLowerCase().includes(search.toLowerCase())
+      const matchStatus = statusFilter === 'all' || s.status === statusFilter
+      return matchSearch && matchStatus
+    })
+  }, [sites, search, statusFilter])
+
   const handleCreateSite = async () => {
-    if (!newSite.name || !newSite.code) return
+    if (!newSite.name.trim() || !newSite.code.trim()) {
+      toast({ title: 'Site Name and Code are required', variant: 'destructive' })
+      return
+    }
     try {
       const res = await fetch('/api/sites', {
         method: 'POST',
@@ -107,12 +140,94 @@ export function SitesPage() {
         body: JSON.stringify(newSite),
       })
       if (res.ok) {
+        const json = await res.json()
+        const created: Site = json.data
+        setSites((prev) => {
+          const maxNum = prev.reduce((max, s) => {
+            const n = parseInt(s.id.replace(/\D/g, ''), 10)
+            return Number.isFinite(n) && n > max ? n : max
+          }, 4)
+          const safeId = prev.some((s) => s.id === created.id)
+            ? `SITE-${String(maxNum + 1).padStart(3, '0')}`
+            : created.id
+          return [...prev, { ...created, id: safeId }]
+        })
         setDialogOpen(false)
-        setNewSite({ name: '', code: '', address: '', timezone: 'Asia/Jakarta' })
-        fetchSites()
+        setNewSite({
+          name: '',
+          code: '',
+          address: '',
+          timezone: 'Asia/Jakarta',
+          status: 'active',
+          deviceCount: 0,
+          machineCount: 0,
+        })
+        void queryClient.invalidateQueries({ queryKey: ['sites'] })
+        toast({ title: `Site ${created.code} (${created.name}) berhasil ditambahkan` })
       }
     } catch (e) {
       console.error(e)
+    }
+  }
+
+  const openEditModal = (site: Site) => {
+    setEditingSite({ ...site })
+    setEditDialogOpen(true)
+  }
+
+  const handleUpdateSite = async () => {
+    if (!editingSite || !editingSite.name.trim() || !editingSite.code.trim()) {
+      toast({ title: 'Site Name and Code are required', variant: 'destructive' })
+      return
+    }
+    try {
+      const res = await fetch('/api/sites', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editingSite),
+      })
+      if (res.ok) {
+        setSites((prev) => prev.map((s) => (s.id === editingSite.id ? { ...editingSite, code: editingSite.code.toUpperCase() } : s)))
+        setEditDialogOpen(false)
+        setEditingSite(null)
+        void queryClient.invalidateQueries({ queryKey: ['sites'] })
+        toast({ title: `Site ${editingSite.code} berhasil diperbarui` })
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  const handleDeleteSite = (site: Site) => {
+    setSiteToDelete(site)
+  }
+
+  const confirmDeleteSite = async () => {
+    if (!siteToDelete) return
+    setIsDeletingSite(true)
+    try {
+      const res = await fetch(`/api/sites?id=${encodeURIComponent(siteToDelete.id)}`, { method: 'DELETE' })
+      if (res.ok) {
+        const json = await res.json()
+        const cascaded = json.cascaded || { devices: 0, gateways: 0, machines: 0, deletedDeviceIds: [], deletedMachineIds: [] }
+        setSites((prev) => prev.filter((s) => s.id !== siteToDelete.id))
+        if (Array.isArray(cascaded.deletedDeviceIds) && cascaded.deletedDeviceIds.length > 0) {
+          setStoreDevices(storeDevices.filter((d) => !cascaded.deletedDeviceIds.includes(d.id)))
+        }
+        if (Array.isArray(cascaded.deletedMachineIds) && cascaded.deletedMachineIds.length > 0) {
+          setStoreMachines(storeMachines.filter((m) => !cascaded.deletedMachineIds.includes(m.id)))
+        }
+        void queryClient.invalidateQueries({ queryKey: ['sites'] })
+        toast({
+          title: `Site ${siteToDelete.code} (${siteToDelete.name}) berhasil dihapus`,
+          description: `Cascade Delete: ${cascaded.devices ?? 0} device, ${cascaded.gateways ?? 0} gateway, dan ${cascaded.machines ?? 0} machine turut dihapus.`,
+        })
+        setSiteToDelete(null)
+      }
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setIsDeletingSite(false)
     }
   }
 
@@ -123,42 +238,38 @@ export function SitesPage() {
         title="Sites"
         description="Manage factory sites and locations"
         lastUpdated={lastUpdatedText}
-        actions={
-          <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-lg border border-border/40 overflow-hidden">
-              <Button
-                variant="ghost"
-                size="sm"
-                className={`h-8 w-9 p-0 rounded-none border-0 ${viewMode === 'cards' ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
-                onClick={() => setViewMode('cards')}
-              >
-                <LayoutGrid className="size-4" />
+      />
+
+      {/* Toolbar Row: Search -> + Add Site (adjacent) -> Status Tabs & View Mode on Right */}
+      <Card className="border-border/50">
+        <CardContent className="py-3.5 px-5 flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="relative flex-1 max-w-xs">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Input
+              placeholder="Search sites..."
+              className="pl-9 h-8 text-xs"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm" className="h-8 text-xs gap-1.5">
+                <Plus className="size-3.5" />
+                Add Site
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={`h-8 w-9 p-0 rounded-none border-0 ${viewMode === 'table' ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
-                onClick={() => setViewMode('table')}
-              >
-                <List className="size-4" />
-              </Button>
-            </div>
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-              <DialogTrigger asChild>
-                <Button size="sm" className="gap-2">
-                  <Plus className="size-4" />
-                  Add Site
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-[480px]">
-                <DialogHeader>
-                  <DialogTitle>Add New Site</DialogTitle>
-                  <DialogDescription>Create a new factory site location</DialogDescription>
-                </DialogHeader>
-                <Separator />
-                <div className="space-y-4 py-2">
-                  <div className="space-y-2">
-                    <Label>Site Name</Label>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[500px]">
+              <DialogHeader>
+                <DialogTitle>Add New Site</DialogTitle>
+                <DialogDescription>Daftarkan lokasi pabrik / fasilitas produksi baru ke platform.</DialogDescription>
+              </DialogHeader>
+              <Separator />
+              <div className="space-y-4 py-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Site Name *</Label>
                     <Input
                       placeholder="e.g., Main Plant - Jakarta"
                       className="border-border/50"
@@ -166,26 +277,28 @@ export function SitesPage() {
                       onChange={(e) => setNewSite({ ...newSite, name: e.target.value })}
                     />
                   </div>
-                  <div className="space-y-2">
-                    <Label>Site Code</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Site Code *</Label>
                     <Input
                       placeholder="e.g., JKT-02"
-                      className="border-border/50"
+                      className="border-border/50 font-mono uppercase"
                       value={newSite.code}
-                      onChange={(e) => setNewSite({ ...newSite, code: e.target.value })}
+                      onChange={(e) => setNewSite({ ...newSite, code: e.target.value.toUpperCase() })}
                     />
                   </div>
-                  <div className="space-y-2">
-                    <Label>Address</Label>
-                    <Textarea
-                      placeholder="Full address"
-                      className="border-border/50"
-                      value={newSite.address}
-                      onChange={(e) => setNewSite({ ...newSite, address: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Timezone</Label>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Address</Label>
+                  <Textarea
+                    placeholder="Alamat lengkap kawasan industri / pabrik"
+                    className="border-border/50"
+                    value={newSite.address}
+                    onChange={(e) => setNewSite({ ...newSite, address: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Timezone</Label>
                     <Select
                       value={newSite.timezone}
                       onValueChange={(v) => setNewSite({ ...newSite, timezone: v })}
@@ -204,27 +317,97 @@ export function SitesPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Operational Status</Label>
+                    <Select
+                      value={newSite.status}
+                      onValueChange={(v) => setNewSite({ ...newSite, status: v as Site['status'] })}
+                    >
+                      <SelectTrigger className="w-full border-border/50">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="commissioning">Commissioning</SelectItem>
+                        <SelectItem value="inactive">Inactive</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-                <Separator />
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-                  <Button onClick={handleCreateSite}>Create Site</Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Initial Devices Count</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      className="border-border/50 font-mono"
+                      value={newSite.deviceCount}
+                      onChange={(e) => setNewSite({ ...newSite, deviceCount: Number(e.target.value) || 0 })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Initial Machines Count</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      className="border-border/50 font-mono"
+                      value={newSite.machineCount}
+                      onChange={(e) => setNewSite({ ...newSite, machineCount: Number(e.target.value) || 0 })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <Separator />
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+                <Button onClick={handleCreateSite}>Create Site</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
+            <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
+              <TabsList className="h-8">
+                <TabsTrigger value="all" className={`text-xs px-3 h-7 ${statusFilter === 'all' ? 'bg-primary/15 text-primary' : ''}`}>All</TabsTrigger>
+                <TabsTrigger value="active" className={`text-xs px-3 h-7 ${statusFilter === 'active' ? 'bg-emerald-500/15 text-emerald-400' : ''}`}>Active</TabsTrigger>
+                <TabsTrigger value="commissioning" className={`text-xs px-3 h-7 ${statusFilter === 'commissioning' ? 'bg-amber-500/15 text-amber-400' : ''}`}>Commissioning</TabsTrigger>
+                <TabsTrigger value="inactive" className={`text-xs px-3 h-7 ${statusFilter === 'inactive' ? 'bg-red-500/15 text-red-400' : ''}`}>Inactive</TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <div className="flex items-center rounded-lg border border-border/40 overflow-hidden">
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Cards View"
+                className={`h-8 w-9 p-0 rounded-none border-0 ${viewMode === 'cards' ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
+                onClick={() => setViewMode('cards')}
+              >
+                <LayoutGrid className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Table View"
+                className={`h-8 w-9 p-0 rounded-none border-0 ${viewMode === 'table' ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
+                onClick={() => setViewMode('table')}
+              >
+                <List className="size-4" />
+              </Button>
+            </div>
           </div>
-        }
-      />
+        </CardContent>
+      </Card>
 
       {viewMode === 'cards' ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {sites.map((site, idx) => {
-            const sc = siteStatusConfig[site.status]
+          {filteredSites.map((site, idx) => {
+            const sc = siteStatusConfig[site.status] || siteStatusConfig.active
             return (
               <Card key={site.id} className={`border-border/40 hover:border-border/60 transition-colors duration-300 relative overflow-hidden ${site.status === 'inactive' ? 'grayscale-[40%] brightness-90' : ''}`} style={{ animationDelay: `${idx * 50}ms` }}>
                 <div className={`absolute top-0 left-0 right-0 h-[2px] ${site.status === 'active' ? 'bg-emerald-500' : site.status === 'commissioning' ? 'bg-amber-500' : 'bg-red-500'}`} />
                 <CardHeader className="pb-3 pt-5 px-5">
-                  <div className="flex items-start justify-between">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="space-y-1">
                       <CardTitle className="text-base font-semibold">{site.name}</CardTitle>
                       <div className="flex items-center gap-2">
@@ -232,12 +415,33 @@ export function SitesPage() {
                         <Badge variant="outline" className={`${sc.bg} ${sc.color} ${sc.border} text-xs`}>{sc.label}</Badge>
                       </div>
                     </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title="Edit Site"
+                        className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                        onClick={() => openEditModal(site)}
+                      >
+                        <Pencil className="size-3.5" />
+                        <span>Edit</span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title="Delete Site"
+                        className="h-7 w-7 p-0 text-muted-foreground hover:text-red-400"
+                        onClick={() => handleDeleteSite(site)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="px-5 pb-5 space-y-3">
                   <div className="flex items-start gap-2 text-sm text-muted-foreground">
                     <MapPin className="size-3.5 mt-0.5 shrink-0" />
-                    <span className="text-xs leading-relaxed">{site.address}</span>
+                    <span className="text-xs leading-relaxed">{site.address || '—'}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Clock className="size-3.5 shrink-0" />
@@ -277,8 +481,8 @@ export function SitesPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {sites.map((site) => {
-                    const sc = siteStatusConfig[site.status]
+                  {filteredSites.map((site) => {
+                    const sc = siteStatusConfig[site.status] || siteStatusConfig.active
                     return (
                       <TableRow key={site.id} className={`table-row-severity hover:bg-muted/20 transition-colors duration-150 ${site.status === 'inactive' ? 'grayscale-[30%]' : ''}`}>
                         <TableCell className="font-medium text-sm py-3">{site.name}</TableCell>
@@ -292,11 +496,24 @@ export function SitesPage() {
                         </TableCell>
                         <TableCell className="py-3 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/50">
-                              <Eye className="size-3.5" />
-                            </Button>
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/50">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title="Edit Site"
+                              className="h-8 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                              onClick={() => openEditModal(site)}
+                            >
                               <Pencil className="size-3.5" />
+                              <span className="hidden sm:inline">Edit</span>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title="Delete Site"
+                              className="h-8 w-8 p-0 text-muted-foreground hover:text-red-400 hover:bg-muted/50"
+                              onClick={() => handleDeleteSite(site)}
+                            >
+                              <Trash2 className="size-3.5" />
                             </Button>
                           </div>
                         </TableCell>
@@ -309,6 +526,170 @@ export function SitesPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* Edit Site Dialog */}
+      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Edit Site — {editingSite?.code}</DialogTitle>
+            <DialogDescription>Perbarui informasi lokasi pabrik, zona waktu, dan status operasional.</DialogDescription>
+          </DialogHeader>
+          <Separator />
+          {editingSite && (
+            <div className="space-y-4 py-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Site Name *</Label>
+                  <Input
+                    className="border-border/50"
+                    value={editingSite.name}
+                    onChange={(e) => setEditingSite({ ...editingSite, name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Site Code *</Label>
+                  <Input
+                    className="border-border/50 font-mono uppercase"
+                    value={editingSite.code}
+                    onChange={(e) => setEditingSite({ ...editingSite, code: e.target.value.toUpperCase() })}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Address</Label>
+                <Textarea
+                  className="border-border/50"
+                  value={editingSite.address}
+                  onChange={(e) => setEditingSite({ ...editingSite, address: e.target.value })}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Timezone</Label>
+                  <Select
+                    value={editingSite.timezone}
+                    onValueChange={(v) => setEditingSite({ ...editingSite, timezone: v })}
+                  >
+                    <SelectTrigger className="w-full border-border/50">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Asia/Jakarta">Asia/Jakarta (WIB, UTC+7)</SelectItem>
+                      <SelectItem value="Asia/Makassar">Asia/Makassar (WITA, UTC+8)</SelectItem>
+                      <SelectItem value="Asia/Jayapura">Asia/Jayapura (WIT, UTC+9)</SelectItem>
+                      <SelectItem value="Asia/Singapore">Asia/Singapore (UTC+8)</SelectItem>
+                      <SelectItem value="Asia/Tokyo">Asia/Tokyo (UTC+9)</SelectItem>
+                      <SelectItem value="America/New_York">America/New_York (UTC-5)</SelectItem>
+                      <SelectItem value="Europe/Berlin">Europe/Berlin (UTC+1)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Operational Status</Label>
+                  <Select
+                    value={editingSite.status}
+                    onValueChange={(v) => setEditingSite({ ...editingSite, status: v as Site['status'] })}
+                  >
+                    <SelectTrigger className="w-full border-border/50">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">Active</SelectItem>
+                      <SelectItem value="commissioning">Commissioning</SelectItem>
+                      <SelectItem value="inactive">Inactive</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Devices Count</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    className="border-border/50 font-mono"
+                    value={editingSite.deviceCount}
+                    onChange={(e) => setEditingSite({ ...editingSite, deviceCount: Number(e.target.value) || 0 })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Machines Count</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    className="border-border/50 font-mono"
+                    value={editingSite.machineCount}
+                    onChange={(e) => setEditingSite({ ...editingSite, machineCount: Number(e.target.value) || 0 })}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>Cancel</Button>
+            <Button onClick={handleUpdateSite}>Save Changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cascade Delete Warning Confirmation Dialog */}
+      <Dialog open={!!siteToDelete} onOpenChange={(open) => !open && setSiteToDelete(null)}>
+        <DialogContent className="sm:max-w-[480px] border-red-500/40">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-400">
+              <AlertTriangle className="size-5 text-red-400 shrink-0" />
+              Peringatan Hapus Site (Cascade Delete)
+            </DialogTitle>
+            <DialogDescription>
+              Anda akan menghapus lokasi pabrik <span className="font-semibold text-foreground">{siteToDelete?.name}</span> (<span className="font-mono text-foreground">{siteToDelete?.code}</span>).
+            </DialogDescription>
+          </DialogHeader>
+          <Separator />
+          {siteToDelete && (
+            <div className="space-y-3 py-2">
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3.5 space-y-2 text-xs">
+                <p className="font-semibold text-red-400 flex items-center gap-1.5">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  PERHATIAN: Tindakan ini bersifat permanen & menerapkan Cascade Delete!
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  Menghapus Site ini akan otomatis menghapus secara permanen seluruh entitas yang terhubung di bawahnya:
+                </p>
+                <ul className="list-disc list-inside space-y-1 text-foreground/90 font-medium pl-1">
+                  <li>
+                    <span className="font-mono font-bold text-red-400">{siteToDelete.deviceCount}</span> Perangkat IoT (Devices) & seluruh riwayat Telemetry
+                  </li>
+                  <li>
+                    <span className="font-mono font-bold text-red-400">{siteToDelete.gatewayCount ?? 0}</span> Edge Gateways & topik MQTT terkait
+                  </li>
+                  <li>
+                    <span className="font-mono font-bold text-red-400">{siteToDelete.machineCount}</span> Mesin Produksi (Machines) & data Order Produksi
+                  </li>
+                </ul>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Apakah Anda yakin ingin melanjutkan penghapusan <span className="font-mono font-semibold text-foreground">{siteToDelete.code}</span> beserta seluruh perangkat di dalamnya?
+              </p>
+            </div>
+          )}
+          <Separator />
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setSiteToDelete(null)} disabled={isDeletingSite}>
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmDeleteSite}
+              disabled={isDeletingSite}
+              className="gap-1.5"
+            >
+              <Trash2 className="size-3.5" />
+              {isDeletingSite ? 'Menghapus...' : 'Ya, Hapus Site & Perangkat'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -338,11 +719,11 @@ interface RolePermission {
 const permissionKeys = ['Dashboard', 'Monitoring', 'Analytics', 'Alerts', 'Devices', 'Admin'] as const
 
 const initialRoles: RolePermission[] = [
-  { id: 'role-admin', name: 'Admin', description: 'Full system access with all administrative privileges', userCount: 2, color: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: true } },
-  { id: 'role-manager', name: 'Manager', description: 'Supervisory access with production and analytics capabilities', userCount: 3, color: 'text-amber-400', bg: 'bg-amber-500/10', border: 'border-amber-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: false } },
-  { id: 'role-supervisor', name: 'Supervisor', description: 'Shift oversight with monitoring and alert management', userCount: 5, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: false, Admin: false } },
-  { id: 'role-engineer', name: 'Engineer', description: 'Technical access for device management and analytics', userCount: 8, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: false } },
-  { id: 'role-operator', name: 'Operator', description: 'Basic access for monitoring and dashboard viewing', userCount: 15, color: 'text-muted-foreground', bg: 'bg-primary/10', border: 'border-primary/30', permissions: { Dashboard: true, Monitoring: true, Analytics: false, Alerts: true, Devices: false, Admin: false } },
+  { id: 'role-admin', name: 'Admin', description: 'Full system access with all administrative privileges', userCount: 0, color: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: true } },
+  { id: 'role-manager', name: 'Manager', description: 'Supervisory access with production and analytics capabilities', userCount: 0, color: 'text-amber-400', bg: 'bg-amber-500/10', border: 'border-amber-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: false } },
+  { id: 'role-supervisor', name: 'Supervisor', description: 'Shift oversight with monitoring and alert management', userCount: 0, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: false, Admin: false } },
+  { id: 'role-engineer', name: 'Engineer', description: 'Technical access for device management and analytics', userCount: 0, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', permissions: { Dashboard: true, Monitoring: true, Analytics: true, Alerts: true, Devices: true, Admin: false } },
+  { id: 'role-operator', name: 'Operator', description: 'Basic access for monitoring and dashboard viewing', userCount: 0, color: 'text-muted-foreground', bg: 'bg-primary/10', border: 'border-primary/30', permissions: { Dashboard: true, Monitoring: true, Analytics: false, Alerts: true, Devices: false, Admin: false } },
 ]
 
 export function RolesPermissionsPage() {
@@ -351,6 +732,37 @@ export function RolesPermissionsPage() {
   const [tempPerms, setTempPerms] = useState<RolePermission['permissions'] | null>(null)
   const lastUpdate = useIIoTStore((s) => s.lastUpdate)
   const [lastUpdatedText, setLastUpdatedText] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function fetchRoleCounts() {
+      try {
+        const res = await fetch('/api/users', { cache: 'no-store' })
+        if (!res.ok) return
+        const json = await res.json()
+        const usersList: Array<{ role?: string }> = Array.isArray(json.data) ? json.data : []
+        const counts: Record<string, number> = {}
+        for (const u of usersList) {
+          const key = (u.role || 'operator').toLowerCase()
+          counts[key] = (counts[key] || 0) + 1
+        }
+        if (active) {
+          setRoles((prev) =>
+            prev.map((r) => ({
+              ...r,
+              userCount: counts[r.name.toLowerCase()] ?? 0,
+            }))
+          )
+        }
+      } catch (e) {
+        console.error(e)
+      }
+    }
+    void fetchRoleCounts()
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     function update() {
@@ -462,6 +874,7 @@ export function RolesPermissionsPage() {
 
 export function SettingsPage() {
   const { toast } = useToast()
+  const { theme: activeTheme, setTheme } = useTheme()
   const isConnected = useIIoTStore((s) => s.isConnected)
   const lastUpdate = useIIoTStore((s) => s.lastUpdate)
   const [settings, setSettings] = useState({
@@ -604,19 +1017,25 @@ export function SettingsPage() {
                   { value: 'light' as const, icon: Sun, label: 'Light' },
                   { value: 'dark' as const, icon: Moon, label: 'Dark' },
                   { value: 'system' as const, icon: Monitor, label: 'System' },
-                ]).map(({ value, icon: Icon, label }) => (
-                  <Button
-                    key={value}
-                    type="button"
-                    variant={settings.theme === value ? 'default' : 'outline'}
-                    size="sm"
-                    className="gap-2"
-                    onClick={() => update('theme', value)}
-                  >
-                    <Icon className="size-4" />
-                    {label}
-                  </Button>
-                ))}
+                ]).map(({ value, icon: Icon, label }) => {
+                  const isSelected = (activeTheme || settings.theme) === value
+                  return (
+                    <Button
+                      key={value}
+                      type="button"
+                      variant={isSelected ? 'default' : 'outline'}
+                      size="sm"
+                      className="gap-2"
+                      onClick={() => {
+                        update('theme', value)
+                        setTheme(value)
+                      }}
+                    >
+                      <Icon className="size-4" />
+                      {label}
+                    </Button>
+                  )
+                })}
               </div>
             </div>
             <div className="space-y-2">

@@ -58,6 +58,13 @@ import {
 } from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 // ─── Chart color constants ──────────────────────────────────────────────
 const C_GREEN = '#10b981'
@@ -399,92 +406,69 @@ export function ReportsPage() {
         }
       />
 
-      {/* Report Type Selector */}
+      {/* Filter (Report Type + Date Range + Generate) */}
       <section className="animate-slide-up">
         <h2 className="text-sm font-semibold text-muted-foreground/80 uppercase tracking-wider mb-3">
-          Select Report Type
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {REPORT_TYPES.map((report, idx) => {
-            const Icon = report.icon
-            const isSelected = selectedType === report.id
-            return (
-              <Card
-                key={report.id}
-                className={
-                  `kpi-card-hover cursor-pointer transition-all animate-slide-up stagger-${idx + 1} ` +
-                  (isSelected
-                    ? 'ring-1 ring-primary/40 border-primary/30 bg-primary/5'
-                    : 'hover:border-border/60')
-                }
-                onClick={() => {
-                  setSelectedType(report.id)
-                  setGenerateState('idle')
-                  setProgress(0)
-                }}
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <div
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
-                      style={{ backgroundColor: report.bgColor }}
-                    >
-                      <Icon className="size-5" style={{ color: report.color }} />
-                    </div>
-                    {isSelected && (
-                      <CheckCircle2 className="size-5 text-primary animate-scale-in" />
-                    )}
-                  </div>
-                  <CardTitle className="text-sm font-semibold mt-2">{report.name}</CardTitle>
-                  <CardDescription className="text-xs kpi-subtext leading-relaxed">
-                    {report.description}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <div className="flex items-center gap-1.5 text-[11px] kpi-subtext">
-                    <Clock className="size-3" />
-                    <span>Last generated: {report.lastGenerated}</span>
-                  </div>
-                </CardContent>
-              </Card>
-            )
-          })}
-        </div>
-      </section>
-
-      <Separator className="opacity-30" />
-
-      {/* Date Range Picker + Generate */}
-      <section className="animate-slide-up" style={{ animationDelay: '0.2s' }}>
-        <h2 className="text-sm font-semibold text-muted-foreground/80 uppercase tracking-wider mb-3">
-          Date Range
+          Filter
         </h2>
         <Card className="border-border/40">
-          <CardContent className="p-4 md:p-6">
-            {/* Quick range buttons */}
-            <div className="flex flex-wrap gap-2 mb-4">
-              {QUICK_RANGES.map((range) => (
-                <Button
-                  key={range}
-                  variant={quickRange === range ? 'default' : 'outline'}
-                  size="sm"
-                  className={
-                    quickRange === range
-                      ? 'text-xs h-8'
-                      : 'text-xs h-8 border-border/40 text-muted-foreground/70 hover:text-foreground hover:border-border/60'
-                  }
-                  onClick={() => handleQuickRange(range)}
+          <CardContent>
+            <div className="flex flex-wrap xl:flex-nowrap items-end gap-3">
+              {/* Report Type */}
+              <div className="w-full sm:w-56 shrink-0">
+                <label className="text-[11px] text-muted-foreground/60 font-medium mb-1 block">
+                  Report Type
+                </label>
+                <Select
+                  value={selectedType ?? ''}
+                  onValueChange={(val) => {
+                    setSelectedType(val)
+                    setGenerateState('idle')
+                    setProgress(0)
+                  }}
                 >
-                  <CalendarDays className="size-3.5 mr-1.5" />
-                  {range}
-                </Button>
-              ))}
-            </div>
+                  <SelectTrigger className="w-full h-9 text-xs bg-muted/30 border-border/40">
+                    <SelectValue placeholder="Choose a report type..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REPORT_TYPES.map((report) => {
+                      const Icon = report.icon
+                      return (
+                        <SelectItem key={report.id} value={report.id}>
+                          <div className="flex items-center gap-2">
+                            <Icon className="size-3.5 shrink-0" style={{ color: report.color }} />
+                            <span>{report.name}</span>
+                          </div>
+                        </SelectItem>
+                      )
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
 
-            {/* Date inputs */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-end gap-4">
-              <div className="flex-1 w-full sm:w-auto">
-                <label className="text-xs text-muted-foreground/60 font-medium mb-1.5 block">
+              {/* Quick range buttons */}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {QUICK_RANGES.map((range) => (
+                  <Button
+                    key={range}
+                    variant={quickRange === range ? 'default' : 'outline'}
+                    size="sm"
+                    className={
+                      quickRange === range
+                        ? 'text-xs h-9 px-2.5'
+                        : 'text-xs h-9 px-2.5 border-border/40 text-muted-foreground/70 hover:text-foreground hover:border-border/60'
+                    }
+                    onClick={() => handleQuickRange(range)}
+                  >
+                    <CalendarDays className="size-3.5 mr-1.5" />
+                    {range}
+                  </Button>
+                ))}
+              </div>
+
+              {/* Start Date */}
+              <div className="flex-1 min-w-[130px]">
+                <label className="text-[11px] text-muted-foreground/60 font-medium mb-1 block">
                   Start Date
                 </label>
                 <div className="relative">
@@ -504,8 +488,10 @@ export function ReportsPage() {
                   />
                 </div>
               </div>
-              <div className="flex-1 w-full sm:w-auto">
-                <label className="text-xs text-muted-foreground/60 font-medium mb-1.5 block">
+
+              {/* End Date */}
+              <div className="flex-1 min-w-[140px]">
+                <label className="text-[11px] text-muted-foreground/60 font-medium mb-1 block">
                   End Date
                 </label>
                 <div className="relative">
@@ -525,10 +511,12 @@ export function ReportsPage() {
                   />
                 </div>
               </div>
+
+              {/* Generate Button */}
               <Button
                 onClick={handleGenerate}
                 disabled={!selectedType || generateState === 'generating'}
-                className="h-9 text-xs min-w-[140px]"
+                className="h-9 text-xs min-w-[145px] shrink-0"
               >
                 {generateState === 'generating' ? (
                   <>

@@ -10,6 +10,8 @@ import {
   ChevronDown,
   Moon,
   Sun,
+  Monitor,
+  Check,
   RefreshCw,
   Command,
   LogOut,
@@ -54,7 +56,7 @@ const pageLabels: Record<string, string> = {
   maintenance: 'Maintenance',
   'historical-data': 'Historical Data',
   analytics: 'Analytics',
-  'energy-monitoring': 'Energy Monitoring',
+  'energy-monitoring': 'Energy Meter',
   oee: 'OEE',
   reports: 'Reports',
   'active-alarms': 'Active Alarms',
@@ -91,18 +93,18 @@ const groupLabels: Record<string, string> = {
   devices: 'Management',
   gateways: 'Management',
   'firmware-ota': 'Management',
-  users: 'Administration',
-  sites: 'Administration',
-  'roles-permissions': 'Administration',
-  diagnostics: 'Administration',
-  'audit-log': 'Administration',
-  settings: 'Administration',
+  users: 'Management',
+  sites: 'Management',
+  'roles-permissions': 'Management',
+  diagnostics: 'Management',
+  'audit-log': 'Management',
+  settings: 'Management',
 }
 
 export function AppTopbar() {
   const { currentPage } = useNavigation()
   const { isConnected, lastUpdate } = useIIoTStore()
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const router = useRouter()
   const [lastSyncText, setLastSyncText] = useState('—')
   const [searchFocused, setSearchFocused] = useState(false)
@@ -204,18 +206,63 @@ export function AppTopbar() {
         {/* Activity Feed */}
         <ActivityFeed />
 
-        {/* Theme Toggle */}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors"
-          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          suppressHydrationWarning
-        >
-          {mounted
-            ? (theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />)
-            : <Sun className="size-4" />}
-        </Button>
+        {/* Theme Selector (Light / Dark / System) */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="Select Theme (Light / Dark / System)"
+              className="h-8 w-8 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors"
+              suppressHydrationWarning
+            >
+              {mounted ? (
+                theme === 'system' ? (
+                  <Monitor className="size-4" />
+                ) : resolvedTheme === 'dark' ? (
+                  <Moon className="size-4" />
+                ) : (
+                  <Sun className="size-4" />
+                )
+              ) : (
+                <Sun className="size-4" />
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-36 bg-card/95 backdrop-blur-xl border-border/60"
+          >
+            <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+              Appearance
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-xs gap-2 cursor-pointer"
+              onClick={() => setTheme('light')}
+            >
+              <Sun className="size-3.5" />
+              <span>Light</span>
+              {mounted && theme === 'light' && <Check className="ml-auto size-3.5 text-primary" />}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="text-xs gap-2 cursor-pointer"
+              onClick={() => setTheme('dark')}
+            >
+              <Moon className="size-3.5" />
+              <span>Dark</span>
+              {mounted && theme === 'dark' && <Check className="ml-auto size-3.5 text-primary" />}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="text-xs gap-2 cursor-pointer"
+              onClick={() => setTheme('system')}
+            >
+              <Monitor className="size-3.5" />
+              <span>System</span>
+              {mounted && theme === 'system' && <Check className="ml-auto size-3.5 text-primary" />}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         {/* User Menu */}
         <DropdownMenu>

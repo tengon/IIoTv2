@@ -267,17 +267,17 @@ export function HistoricalDataPage() {
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Date Range */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs font-medium text-muted-foreground block">
                 Date Range
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button
                       variant="outline"
                       size="sm"
-                      className="w-full justify-start text-left font-normal"
+                      className="flex-1 min-w-0 h-9 justify-start text-left font-normal truncate"
                     >
                       {dateFrom ? format(dateFrom, 'MMM dd') : 'From'}
                     </Button>
@@ -290,13 +290,13 @@ export function HistoricalDataPage() {
                     />
                   </PopoverContent>
                 </Popover>
-                <span className="text-muted-foreground text-xs">to</span>
+                <span className="text-muted-foreground text-xs shrink-0">to</span>
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button
                       variant="outline"
                       size="sm"
-                      className="w-full justify-start text-left font-normal"
+                      className="flex-1 min-w-0 h-9 justify-start text-left font-normal truncate"
                     >
                       {dateTo ? format(dateTo, 'MMM dd') : 'To'}
                     </Button>
@@ -313,12 +313,12 @@ export function HistoricalDataPage() {
             </div>
 
             {/* Time Range */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs font-medium text-muted-foreground block">
                 Time Range
               </label>
               <Select value={timeRange} onValueChange={setTimeRange}>
-                <SelectTrigger className="h-9">
+                <SelectTrigger className="w-full h-9">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -332,12 +332,12 @@ export function HistoricalDataPage() {
             </div>
 
             {/* Machine */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs font-medium text-muted-foreground block">
                 Device / Machine
               </label>
               <Select value={selectedMachine} onValueChange={setSelectedMachine}>
-                <SelectTrigger className="h-9">
+                <SelectTrigger className="w-full h-9">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -352,12 +352,12 @@ export function HistoricalDataPage() {
             </div>
 
             {/* Metric */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs font-medium text-muted-foreground block">
                 Metric
               </label>
               <Select value={selectedMetric} onValueChange={setSelectedMetric}>
-                <SelectTrigger className="h-9">
+                <SelectTrigger className="w-full h-9">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

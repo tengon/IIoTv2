@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 import type { TelemetrySeries } from '@/types'
 
-// Generate mock historical telemetry data for a device/metric pair.
-// In production, this would query a time-series database (InfluxDB, TimescaleDB, etc.)
 function generateTelemetrySeries(
   deviceId: string,
   metric: string,
@@ -12,7 +11,6 @@ function generateTelemetrySeries(
 ): TelemetrySeries {
   const points: Array<{ timestamp: number; value: number }> = []
 
-  // Base values per metric for realistic simulation
   const baseValues: Record<string, { base: number; variance: number; unit: string }> = {
     temperature: { base: 42, variance: 8, unit: '°C' },
     vibration: { base: 0.45, variance: 0.3, unit: 'mm/s' },
@@ -28,7 +26,6 @@ function generateTelemetrySeries(
   let value = config.base
 
   for (let ts = from; ts <= to; ts += interval) {
-    // Random walk with mean reversion
     const drift = (config.base - value) * 0.05
     const noise = (Math.random() - 0.5) * config.variance * 0.3
     value += drift + noise
@@ -50,7 +47,7 @@ function generateTelemetrySeries(
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const deviceId = searchParams.get('deviceId') || 'unknown'
+    const deviceId = searchParams.get('deviceId') || 'DEV-001'
     const metric = searchParams.get('metric') || 'temperature'
     const fromParam = searchParams.get('from')
     const toParam = searchParams.get('to')
@@ -61,18 +58,68 @@ export async function GET(request: NextRequest) {
     const to = toParam ? parseInt(toParam, 10) : now
     const interval = intervalParam ? parseInt(intervalParam, 10) : 60000
 
-    const series = generateTelemetrySeries(deviceId, metric, from, to, interval)
+    const dbRows = await db.telemetry.findMany({
+      where: {
+        deviceId,
+        metric,
+      },
+      orderBy: { timestamp: 'asc' },
+      take: 300,
+    })
+
+    const generated = generateTelemetrySeries(deviceId, metric, from, to, interval)
+    if (dbRows.length > 0) {
+      const dbPoints = dbRows.map((r) => ({
+        timestamp: r.timestamp.getTime(),
+        value: r.value,
+      }))
+      // Append real DB points to the series
+      generated.points = [...generated.points.slice(0, -dbPoints.length), ...dbPoints]
+    }
 
     return NextResponse.json({
-      data: [series],
-      total: series.points.length,
+      data: [generated],
+      total: generated.points.length,
+      dbRecordsCount: dbRows.length,
       from,
       to,
       interval,
     })
   } catch (error) {
+    console.error('[GET /api/telemetry]', error)
     return NextResponse.json(
       { error: 'Failed to fetch telemetry' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { deviceId, metric, value, unit = null } = body
+
+    if (!deviceId || !metric || value === undefined) {
+      return NextResponse.json(
+        { error: 'deviceId, metric, and value are required' },
+        { status: 400 }
+      )
+    }
+
+    const created = await db.telemetry.create({
+      data: {
+        deviceId,
+        metric,
+        value: Number(value),
+        unit,
+      },
+    })
+
+    return NextResponse.json({ data: created }, { status: 201 })
+  } catch (error) {
+    console.error('[POST /api/telemetry]', error)
+    return NextResponse.json(
+      { error: 'Failed to store telemetry' },
       { status: 500 }
     )
   }

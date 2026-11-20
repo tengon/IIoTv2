@@ -1,13 +1,48 @@
 services:
-  # ── WebSocket / IIoT service ─────────────────────────────────────────────────
+  # ── RabbitMQ (MQTT Broker + AMQP Message Queue) ───────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: iiot-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-iiot_admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-iiot_secret_2026}
+      RABBITMQ_DEFAULT_VHOST: /
+    ports:
+      - "1883:1883"   # MQTT TCP Broker
+      - "5672:5672"   # AMQP 0-9-1 Message Queue
+      - "15672:15672" # RabbitMQ Management UI & HTTP API
+      - "15675:15675" # Web-MQTT (MQTT over WebSocket)
+    volumes:
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - iot-net
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── WebSocket / IIoT + MQTT Bridge Service ────────────────────────────────────
   iiot-ws:
     build:
       context: ./mini-services/iiot-ws
       dockerfile: Dockerfile
     container_name: iiot-ws
     restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     environment:
       PORT: 3002
+      RABBITMQ_HOST: iiot-rabbitmq
+      RABBITMQ_AMQP_PORT: 5672
+      RABBITMQ_MQTT_PORT: 1883
+      RABBITMQ_MGMT_PORT: 15672
+      RABBITMQ_USER: ${RABBITMQ_USER:-iiot_admin}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-iiot_secret_2026}
     networks:
       - iot-net
     healthcheck:
@@ -45,6 +80,8 @@ services:
     container_name: iot-app
     restart: unless-stopped
     depends_on:
+      rabbitmq:
+        condition: service_healthy
       iiot-ws:
         condition: service_healthy
       timescaledb:
@@ -55,6 +92,12 @@ services:
       SESSION_SECRET: ${SESSION_SECRET}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:81}
+      RABBITMQ_HOST: ${RABBITMQ_HOST:-iiot-rabbitmq}
+      RABBITMQ_AMQP_PORT: ${RABBITMQ_AMQP_PORT:-5672}
+      RABBITMQ_MQTT_PORT: ${RABBITMQ_MQTT_PORT:-1883}
+      RABBITMQ_MGMT_PORT: ${RABBITMQ_MGMT_PORT:-15672}
+      RABBITMQ_USER: ${RABBITMQ_USER:-iiot_admin}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-iiot_secret_2026}
       PORT: 3000
     volumes:
       - db_data:/data
@@ -87,6 +130,7 @@ volumes:
   db_data:
   caddy_data:
   caddy_config:
+  rabbitmq_data:
   pgdata:
     external: true
     name: iotplatform_pgdata

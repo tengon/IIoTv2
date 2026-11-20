@@ -3,12 +3,11 @@
 import { useEffect, useRef } from 'react'
 import { useIIoTStore } from '@/store/iiot'
 import { useRealtimeStore } from '@/store/realtime-store'
-import type { Device, Alarm, ProductionOrder, EnergyDataPoint, Machine } from '@/types'
+import type { Device, Alarm, ProductionOrder, EnergyDataPoint } from '@/types'
 
-// ─── WebSocket Init Component ──────────────────────────────────────────
-// Connects to the IIoT WebSocket service and populates:
-//   1. Legacy store (useIIoTStore) — for backward compatibility
-//   2. New realtime store (useRealtimeStore) — for 3-layer architecture
+// ─── WebSocket + Database Hydration Component ──────────────────────────
+// 1. Immediately hydrates state from the SQLite/Prisma Database via REST APIs
+// 2. Connects to the IIoT WebSocket service for real-time telemetry updates
 
 export function WSInit() {
   const legacyRef = useRef(useIIoTStore.getState())
@@ -20,8 +19,76 @@ export function WSInit() {
     initRef.current = true
 
     let socket: any = null
+    const legacy = legacyRef.current
+    const rt = realtimeRef.current
+    let dbDevicesHydrated = false
+    let dbMachinesHydrated = false
 
+    // ── Step 1: Hydrate stores from Database REST APIs ──
+    const hydrateFromDatabase = async () => {
+      try {
+        const [devRes, mchRes, almRes, prodRes, nrgRes] = await Promise.all([
+          fetch('/api/devices').catch(() => null),
+          fetch('/api/machines').catch(() => null),
+          fetch('/api/alarms').catch(() => null),
+          fetch('/api/production').catch(() => null),
+          fetch('/api/energy').catch(() => null),
+        ])
+
+        if (devRes?.ok) {
+          const { data } = await devRes.json()
+          if (Array.isArray(data)) {
+            legacy.setDevices(data)
+            rt.setDevices(data)
+            dbDevicesHydrated = true
+          }
+        }
+
+        if (mchRes?.ok) {
+          const { data } = await mchRes.json()
+          if (Array.isArray(data)) {
+            const mapped = data.map((m: any) => ({
+              ...m,
+              healthScore: Math.round(m.oee || 85),
+            }))
+            legacy.setMachines(mapped)
+            rt.setMachines(mapped)
+            dbMachinesHydrated = true
+          }
+        }
+
+        if (almRes?.ok) {
+          const { data } = await almRes.json()
+          if (Array.isArray(data) && data.length > 0) {
+            legacy.setAlarms(data)
+            rt.setAlarms(data)
+          }
+        }
+
+        if (prodRes?.ok) {
+          const { data } = await prodRes.json()
+          if (Array.isArray(data) && data.length > 0) {
+            legacy.setProduction(data)
+            rt.setProduction(data)
+          }
+        }
+
+        if (nrgRes?.ok) {
+          const { data } = await nrgRes.json()
+          if (Array.isArray(data) && data.length > 0) {
+            legacy.setEnergyHistory(data)
+            rt.setEnergyHistory(data)
+          }
+        }
+      } catch (err) {
+        console.error('[IIoT] Database hydration error:', err)
+      }
+    }
+
+    // ── Step 2: Connect WebSocket for live streaming ──
     const init = async () => {
+      await hydrateFromDatabase()
+
       try {
         const { io } = await import('socket.io-client')
 
@@ -37,9 +104,6 @@ export function WSInit() {
           timeout: 10000,
         })
 
-        const legacy = legacyRef.current
-        const rt = realtimeRef.current
-
         // ── Connection ──
         socket.on('connect', () => {
           legacy.setConnected(true)
@@ -54,57 +118,55 @@ export function WSInit() {
 
         socket.on('connect_error', () => {})
 
-        // ── Init (full state snapshot) ──
+        // ── Init (merge live WS metrics with DB records, never re-add deleted DB devices) ──
         socket.on('init', (data: any) => {
-          // Legacy store
-          legacy.setDevices(data.devices.map((d: any) => ({
+          const currentDevices = useIIoTStore.getState().devices
+          const wsDevices: Device[] = data.devices.map((d: any) => ({
             id: d.id, name: d.name, type: d.type,
             status: d.status as Device['status'],
             lastSeen: new Date().toISOString(), metrics: d.metrics,
-          })))
-          legacy.setMachines(data.machines.map((m: any) => ({
-            id: m.id, name: m.name, type: m.type,
-            status: 'running' as const,
-            oee: m.oee, availability: m.availability,
-            performance: m.performance, quality: m.quality,
-            temperature: m.baseTemp, rpm: m.baseRpm, power: m.basePower,
-            healthScore: Math.floor(Math.random() * 29) + 70,
-          })))
-          legacy.setAlarms(data.alarms.map((a: any) => ({
-            id: a.id, alarmId: a.alarmId, severity: a.severity,
-            source: a.source, message: a.message, status: a.status, createdAt: a.createdAt,
-          })))
-          legacy.setProduction(data.production.map((p: any) => ({
-            id: p.id, machineName: p.machineName, productName: p.productName,
-            target: p.target, actual: p.actual, defects: p.defects,
-            status: p.status, startTime: p.startTime, progress: p.progress,
-          })))
-          legacy.setEnergyHistory(data.energyHistory)
+          }))
 
-          // New realtime store
-          rt.setDevices(data.devices.map((d: any) => ({
-            id: d.id, name: d.name, type: d.type,
-            status: d.status as Device['status'],
-            lastSeen: new Date().toISOString(), metrics: d.metrics,
-          })))
-          rt.setMachines(data.machines.map((m: any) => ({
-            id: m.id, name: m.name, type: m.type,
-            status: 'running' as const,
-            oee: m.oee, availability: m.availability,
-            performance: m.performance, quality: m.quality,
-            temperature: m.baseTemp, rpm: m.baseRpm, power: m.basePower,
-            healthScore: Math.floor(Math.random() * 29) + 70,
-          })))
-          rt.setAlarms(data.alarms.map((a: any) => ({
-            id: a.id, alarmId: a.alarmId, severity: a.severity,
-            source: a.source, message: a.message, status: a.status, createdAt: a.createdAt,
-          })))
-          rt.setProduction(data.production.map((p: any) => ({
-            id: p.id, machineName: p.machineName, productName: p.productName,
-            target: p.target, actual: p.actual, defects: p.defects,
-            status: p.status, startTime: p.startTime, progress: p.progress,
-          })))
-          rt.setEnergyHistory(data.energyHistory)
+          if (dbDevicesHydrated) {
+            const wsMap = new Map(wsDevices.map((wd) => [wd.id, wd]))
+            const updatedDevices = currentDevices.map((cd) => {
+              const live = wsMap.get(cd.id)
+              return live ? { ...cd, metrics: live.metrics, lastSeen: live.lastSeen } : cd
+            })
+            legacy.setDevices(updatedDevices)
+            rt.setDevices(updatedDevices)
+          } else {
+            legacy.setDevices(wsDevices)
+            rt.setDevices(wsDevices)
+          }
+
+          if (!dbMachinesHydrated && useIIoTStore.getState().machines.length === 0) {
+            const wsMachines = data.machines.map((m: any) => ({
+              id: m.id, name: m.name, type: m.type,
+              status: 'running' as const,
+              oee: m.oee, availability: m.availability,
+              performance: m.performance, quality: m.quality,
+              temperature: m.baseTemp, rpm: m.baseRpm, power: m.basePower,
+              healthScore: Math.floor(Math.random() * 29) + 70,
+            }))
+            legacy.setMachines(wsMachines)
+            rt.setMachines(wsMachines)
+          }
+
+          if (useIIoTStore.getState().alarms.length === 0) {
+            legacy.setAlarms(data.alarms)
+            rt.setAlarms(data.alarms)
+          }
+
+          if (useIIoTStore.getState().production.length === 0) {
+            legacy.setProduction(data.production)
+            rt.setProduction(data.production)
+          }
+
+          if (useIIoTStore.getState().energyHistory.length === 0) {
+            legacy.setEnergyHistory(data.energyHistory)
+            rt.setEnergyHistory(data.energyHistory)
+          }
         })
 
         // ── Telemetry ──
@@ -131,8 +193,6 @@ export function WSInit() {
         socket.on('energy', (data: EnergyDataPoint) => {
           const prevLegacy = useIIoTStore.getState().energyHistory
           legacy.setEnergyHistory([...prevLegacy.slice(-119), data])
-
-          const prevRt = useRealtimeStore.getState().energyHistory
           rt.pushEnergyPoint(data)
         })
       } catch (err) {

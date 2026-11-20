@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -48,9 +48,9 @@ model Device {
   signal        Float?
   lastSeen      DateTime?
   gatewayId     String?
-  gateway       Gateway? @relation(fields: [gatewayId], references: [id])
+  gateway       Gateway? @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
   siteId        String
-  site          Site     @relation(fields: [siteId], references: [id])
+  site          Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
   telemetry     Telemetry[]
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -67,7 +67,7 @@ model Gateway {
   ip            String?
   port          Int?
   siteId        String
-  site          Site     @relation(fields: [siteId], references: [id])
+  site          Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
   devices       Device[]
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -86,7 +86,7 @@ model Machine {
   performance   Float?
   quality       Float?
   siteId        String
-  site          Site     @relation(fields: [siteId], references: [id])
+  site          Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
   production    Production[]
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -97,7 +97,7 @@ model Machine {
 model Telemetry {
   id            String   @id @default(uuid())
   deviceId      String
-  device        Device   @relation(fields: [deviceId], references: [id])
+  device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   metric        String
   value         Float
   unit          String?
@@ -141,7 +141,7 @@ model AlertRule {
 model Production {
   id            String   @id @default(uuid())
   machineId     String
-  machine       Machine  @relation(fields: [machineId], references: [id])
+  machine       Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
   productName   String?
   targetCount   Int?
   actualCount   Int      @default(0)

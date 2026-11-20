@@ -60,12 +60,23 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex bg-background relative overflow-hidden">
-      {/* Animated background grid */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,hsl(var(--border)/0.4)_1px,transparent_1px),linear-gradient(to_bottom,hsl(var(--border)/0.4)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_80%_80%_at_50%_50%,black_40%,transparent_100%)]" />
+    <div className="min-h-screen flex bg-[#040a0c] relative overflow-hidden">
+      {/* Smart Factory IIoT Background Image */}
+      <div
+        className="absolute inset-0 bg-cover bg-center bg-no-repeat scale-[1]"
+        style={{ backgroundImage: "url('/login_bg.png')" }}
+        aria-hidden="true"
+      />
+      {/* Atmospheric dark vignette overlay for crisp text & form legibility */}
+      <div
+        className="absolute inset-0 bg-gradient-to-r from-[#040a0c]/88 via-[#040a0c]/55 to-[#040a00]/12"
+        aria-hidden="true"
+      />
+      {/* Subtle grid overlay */}
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,hsl(var(--border)/0.25)_1px,transparent_1px),linear-gradient(to_bottom,hsl(var(--border)/0.25)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_80%_80%_at_50%_50%,black_30%,transparent_100%)]" />
 
       {/* Left panel — branding */}
-      <div className="hidden lg:flex lg:w-1/2 xl:w-3/5 relative flex-col items-start justify-between p-12 bg-gradient-to-br from-primary/5 via-background to-primary/10">
+      <div className="hidden lg:flex lg:w-1/2 xl:w-3/5 relative flex-col items-start justify-between p-12">
         {/* Glowing orbs */}
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-1/4 right-1/4 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -86,11 +97,15 @@ function LoginForm() {
               Industrial IoT Monitoring
             </div>
             <h1 className="text-4xl xl:text-5xl font-bold leading-tight text-foreground">
-              Real-time control<br />
-              <span className="text-primary">at your fingertips</span>
+              <span className="hero-line-1">Real-time control</span>
+              <br />
+              <span className="hero-line-2">
+                at your fingertips
+                <span className="hero-cursor" aria-hidden="true" />
+              </span>
             </h1>
             <p className="text-muted-foreground text-lg leading-relaxed">
-              Monitor machines, track OEE, manage alarms, and gain full visibility across your entire operation from one unified platform.
+              Monitor machines, track producction (OEE), Energy Monitoring, manage alarms, and gain full visibility across your entire operation from one unified platform.
             </p>
           </div>
 
@@ -224,7 +239,7 @@ function LoginForm() {
             <div className="pt-2 border-t border-border/40">
               <p className="text-xs text-muted-foreground/70 text-center leading-relaxed">
                 Demo: use credentials from a seeded user account.<br />
-                Contact your administrator for access.
+                Contact administrator for access.
               </p>
             </div>
           </div>

@@ -1,21 +1,93 @@
-import { NextResponse } from 'next/server'
-
-// Mock data matching the WebSocket service
-// Note: Real-time production data comes from the WebSocket service on port 3002.
-const production = [
-  { id: 'PO-001', machineName: 'CNC Lathe #1', productName: 'Bearing Housing BH-200', target: 500, actual: 387, defects: 3, status: 'running', startTime: new Date(Date.now() - 28800000).toISOString(), progress: 77.4 },
-  { id: 'PO-002', machineName: 'CNC Mill #1', productName: 'Gear Shaft GS-150', target: 200, actual: 198, defects: 1, status: 'running', startTime: new Date(Date.now() - 21600000).toISOString(), progress: 99.0 },
-  { id: 'PO-003', machineName: 'Injection Molder #1', productName: 'Plastic Cap PC-50', target: 10000, actual: 7230, defects: 45, status: 'running', startTime: new Date(Date.now() - 43200000).toISOString(), progress: 72.3 },
-  { id: 'PO-004', machineName: 'Packaging Line #1', productName: 'Assembly Kit AK-100', target: 1000, actual: 1000, defects: 2, status: 'completed', startTime: new Date(Date.now() - 36000000).toISOString(), progress: 100 },
-  { id: 'PO-005', machineName: 'Robot Arm #1', productName: 'Welded Frame WF-300', target: 150, actual: 89, defects: 0, status: 'running', startTime: new Date(Date.now() - 14400000).toISOString(), progress: 59.3 },
-]
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 
 export async function GET() {
   try {
-    return NextResponse.json({ data: production, total: production.length })
+    const rows = await db.production.findMany({
+      include: { machine: { select: { name: true } } },
+      orderBy: { id: 'asc' },
+    })
+
+    const data = rows.map((p) => {
+      const progress = p.targetCount > 0
+        ? Math.min(100, Math.round((p.actualCount / p.targetCount) * 1000) / 10)
+        : 0
+      return {
+        id: p.id,
+        machineId: p.machineId,
+        machineName: p.machine?.name ?? p.machineId,
+        productName: p.productName,
+        target: p.targetCount,
+        actual: p.actualCount,
+        defects: p.defectCount,
+        status: p.status,
+        startTime: p.startTime.toISOString(),
+        endTime: p.endTime?.toISOString() ?? null,
+        progress,
+      }
+    })
+
+    return NextResponse.json({ data, total: data.length })
   } catch (error) {
+    console.error('[GET /api/production]', error)
     return NextResponse.json(
       { error: 'Failed to fetch production orders' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { machineId = 'MCH-001', productName, target = 500, status = 'running' } = body
+
+    if (!productName) {
+      return NextResponse.json({ error: 'productName is required' }, { status: 400 })
+    }
+
+    const existing = await db.production.findMany({ select: { id: true } })
+    const maxNum = existing.reduce((max, p) => {
+      const match = p.id.match(/^PO-(\d+)$/)
+      return match ? Math.max(max, parseInt(match[1], 10)) : max
+    }, 5)
+    const id = `PO-${String(maxNum + 1).padStart(3, '0')}`
+
+    const created = await db.production.create({
+      data: {
+        id,
+        machineId,
+        productName,
+        targetCount: Number(target),
+        actualCount: 0,
+        defectCount: 0,
+        startTime: new Date(),
+        status,
+      },
+      include: { machine: { select: { name: true } } },
+    })
+
+    return NextResponse.json(
+      {
+        data: {
+          id: created.id,
+          machineId: created.machineId,
+          machineName: created.machine?.name ?? created.machineId,
+          productName: created.productName,
+          target: created.targetCount,
+          actual: created.actualCount,
+          defects: created.defectCount,
+          status: created.status,
+          startTime: created.startTime.toISOString(),
+          progress: 0,
+        },
+      },
+      { status: 201 }
+    )
+  } catch (error) {
+    console.error('[POST /api/production]', error)
+    return NextResponse.json(
+      { error: 'Failed to create production order' },
       { status: 500 }
     )
   }
