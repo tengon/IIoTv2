@@ -1,15 +1,100 @@
 import { Server } from 'socket.io'
+import mqtt, { type MqttClient } from 'mqtt'
 
 const PORT = Number(process.env.PORT || 3002)
 const RABBITMQ_HOST = process.env.RABBITMQ_HOST || 'localhost'
 const RABBITMQ_MQTT_PORT = Number(process.env.RABBITMQ_MQTT_PORT || 1883)
 const RABBITMQ_AMQP_PORT = Number(process.env.RABBITMQ_AMQP_PORT || 5672)
 const RABBITMQ_MGMT_PORT = Number(process.env.RABBITMQ_MGMT_PORT || 15672)
-const RABBITMQ_USER = process.env.RABBITMQ_USER || 'iiot_admin'
-const RABBITMQ_PASS = process.env.RABBITMQ_PASS || 'iiot_secret_2026'
+const RABBITMQ_USER = process.env.RABBITMQ_USER || ''
+const RABBITMQ_PASS = process.env.RABBITMQ_PASS || ''
+const SIMULATOR_ENABLED = process.env.SIMULATOR_ENABLED === 'true'
 
 const io = new Server(PORT, {
-  cors: { origin: '*' }
+  cors: { origin: (process.env.WS_ALLOWED_ORIGINS || 'https://iiot.elenio.id').split(',').map((value) => value.trim()) }
+})
+
+let mqttConnected = false
+const mqttClient: MqttClient = mqtt.connect(`mqtt://${RABBITMQ_HOST}:${RABBITMQ_MQTT_PORT}`, {
+  username: RABBITMQ_USER,
+  password: RABBITMQ_PASS,
+  clientId: `iiotv2-ws-${process.pid}`,
+  clean: true,
+  reconnectPeriod: 5000,
+  connectTimeout: 10000,
+})
+
+const liveAlarms: Array<Record<string, unknown>> = []
+
+mqttClient.on('connect', () => {
+  mqttConnected = true
+  console.log(`[MQTT] Connected to ${RABBITMQ_HOST}:${RABBITMQ_MQTT_PORT}`)
+  mqttClient.subscribe('iiot/#', { qos: 1 }, (error) => {
+    if (error) console.error('[MQTT] Subscribe failed:', error.message)
+    else console.log('[MQTT] Subscribed to iiot/#')
+  })
+})
+
+mqttClient.on('reconnect', () => { mqttConnected = false })
+mqttClient.on('close', () => { mqttConnected = false })
+mqttClient.on('error', (error) => console.error('[MQTT] Connection error:', error.message))
+
+mqttClient.on('message', (topic, message) => {
+  let payload: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(message.toString())
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    payload = parsed as Record<string, unknown>
+  } catch {
+    console.warn(`[MQTT] Ignoring non-JSON message on ${topic}`)
+    return
+  }
+
+  const parts = topic.split('/')
+  const kind = parts.at(-1)
+  const deviceId = parts.length >= 5 ? parts[3] : 'unknown'
+  const timestampValue = payload.timestamp
+  const timestamp = typeof timestampValue === 'number'
+    ? timestampValue
+    : typeof timestampValue === 'string' && Number.isFinite(Date.parse(timestampValue))
+      ? Date.parse(timestampValue)
+      : Date.now()
+
+  io.emit('mqtt-message', {
+    topic,
+    routingKey: topic.replace(/\//g, '.'),
+    deviceId,
+    direction: 'uplink',
+    qos: 1,
+    timestamp: new Date(timestamp).toISOString(),
+    payload,
+  })
+
+  if (kind === 'telemetry') {
+    const metrics = payload.metrics && typeof payload.metrics === 'object'
+      ? payload.metrics as Record<string, unknown>
+      : payload
+    for (const [metric, value] of Object.entries(metrics)) {
+      if (metric === 'timestamp' || metric === 'quality' || metric === 'metrics') continue
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue
+      io.emit('telemetry', { deviceId, metric, point: { timestamp, value } })
+    }
+  } else if (kind === 'alarms') {
+    const alarm = {
+      id: String(payload.id || `${deviceId}-${timestamp}`),
+      alarmId: String(payload.alarmId || `${deviceId}-${timestamp}`),
+      severity: String(payload.severity || 'warning'),
+      source: String(payload.source || deviceId),
+      message: String(payload.message || 'Device alarm'),
+      status: String(payload.status || 'active'),
+      createdAt: new Date(timestamp).toISOString(),
+    }
+    liveAlarms.unshift(alarm)
+    if (liveAlarms.length > 100) liveAlarms.pop()
+    io.emit('alarms', [...liveAlarms])
+  } else if (kind === 'status') {
+    io.emit('device-status', { deviceId, ...payload, timestamp })
+  }
 })
 
 const machines = [
@@ -132,14 +217,14 @@ io.on('connection', (socket) => {
   console.log(`[IIoT WS] Client connected: ${socket.id}`)
 
   socket.emit('init', {
-    machines,
-    devices,
-    alarms,
-    production,
-    energyHistory,
+    machines: SIMULATOR_ENABLED ? machines : [],
+    devices: SIMULATOR_ENABLED ? devices : [],
+    alarms: SIMULATOR_ENABLED ? alarms : liveAlarms,
+    production: SIMULATOR_ENABLED ? production : [],
+    energyHistory: SIMULATOR_ENABLED ? energyHistory : [],
     mqttBroker: {
-      connected: true,
-      mode: rabbitMQConnected ? 'live-broker' : 'simulated-broker',
+      connected: mqttConnected && rabbitMQConnected,
+      mode: mqttConnected && rabbitMQConnected ? 'live-broker' : 'disconnected',
       host: RABBITMQ_HOST,
       mqttPort: RABBITMQ_MQTT_PORT,
       amqpPort: RABBITMQ_AMQP_PORT,
@@ -147,7 +232,7 @@ io.on('connection', (socket) => {
     },
   })
 
-  const telemetryInterval = setInterval(() => {
+  const telemetryInterval = SIMULATOR_ENABLED ? setInterval(() => {
     const ts = Date.now()
     machines.forEach((m) => {
       socket.emit('telemetry', {
@@ -197,9 +282,9 @@ io.on('connection', (socket) => {
       current: 65 + (Math.random() - 0.5) * 10,
       powerFactor: 0.92 + (Math.random() - 0.5) * 0.04,
     })
-  }, 2000)
+  }, 2000) : undefined
 
-  const productionInterval = setInterval(() => {
+  const productionInterval = SIMULATOR_ENABLED ? setInterval(() => {
     production.forEach((p) => {
       if (p.status === 'running' && p.actual < p.target) {
         p.actual += Math.floor(Math.random() * 3)
@@ -211,9 +296,9 @@ io.on('connection', (socket) => {
       }
     })
     socket.emit('production', production)
-  }, 5000)
+  }, 5000) : undefined
 
-  const alarmInterval = setInterval(() => {
+  const alarmInterval = SIMULATOR_ENABLED ? setInterval(() => {
     if (Math.random() > 0.7) {
       alarmCounter++
       const sources = ['CNC Lathe #1', 'CNC Mill #1', 'Injection Molder #1', 'Flow Meter D1', 'pH Sensor G1']
@@ -237,7 +322,7 @@ io.on('connection', (socket) => {
       if (alarms.length > 50) alarms.pop()
       socket.emit('alarms', [...alarms])
     }
-  }, 8000)
+  }, 8000) : undefined
 
   socket.on('acknowledge-alarm', (alarmId: string) => {
     const alarm = alarms.find((a) => a.alarmId === alarmId || a.id === alarmId)
@@ -248,20 +333,31 @@ io.on('connection', (socket) => {
   })
 
   // ── Downlink MQTT Command Handler (Platform → RabbitMQ MQTT → Device) ──
-  socket.on('device-command', (data: { deviceId: string; command: string; payload?: Record<string, unknown> }) => {
+  socket.on('device-command', (data: { deviceId: string; command: string; payload?: Record<string, unknown> }, acknowledge?: (result: { ok: boolean; error?: string }) => void) => {
+    if (!data?.deviceId || !data.command || !mqttConnected) {
+      acknowledge?.({ ok: false, error: mqttConnected ? 'Invalid command' : 'MQTT broker is disconnected' })
+      return
+    }
     const dev = devices.find((d) => d.id === data.deviceId)
     const siteCode = (dev?.siteId || 'site-jkt-01').toLowerCase()
     const gwCode = (dev?.gatewayId || 'gw-a1-f01').toLowerCase()
     const topic = `iiot/${siteCode}/${gwCode}/${data.deviceId.toLowerCase()}/command`
-
-    io.emit('mqtt-message', {
-      topic,
-      routingKey: topic.replace(/\//g, '.'),
-      deviceId: data.deviceId,
-      direction: 'downlink',
-      qos: 1,
-      timestamp: new Date().toISOString(),
-      payload: { command: data.command, ...(data.payload || {}) },
+    const payload = { command: data.command, ...(data.payload || {}), timestamp: new Date().toISOString() }
+    mqttClient.publish(topic, JSON.stringify(payload), { qos: 1 }, (error) => {
+      if (error) {
+        acknowledge?.({ ok: false, error: 'MQTT publish failed' })
+        return
+      }
+      io.emit('mqtt-message', {
+        topic,
+        routingKey: topic.replace(/\//g, '.'),
+        deviceId: data.deviceId,
+        direction: 'downlink',
+        qos: 1,
+        timestamp: new Date().toISOString(),
+        payload,
+      })
+      acknowledge?.({ ok: true })
     })
   })
 
@@ -292,9 +388,9 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     console.log(`[IIoT WS] Client disconnected: ${socket.id}`)
-    clearInterval(telemetryInterval)
-    clearInterval(productionInterval)
-    clearInterval(alarmInterval)
+    if (telemetryInterval) clearInterval(telemetryInterval)
+    if (productionInterval) clearInterval(productionInterval)
+    if (alarmInterval) clearInterval(alarmInterval)
   })
 })
 
@@ -311,7 +407,8 @@ Bun.serve({
         rabbitMQHost: RABBITMQ_HOST,
         mqttPort: RABBITMQ_MQTT_PORT,
         amqpPort: RABBITMQ_AMQP_PORT,
-        rabbitMQConnected,
+        rabbitMQConnected: rabbitMQConnected && mqttConnected,
+        mqttConnected,
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     )

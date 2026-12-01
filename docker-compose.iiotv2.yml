@@ -1,0 +1,62 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: iiotv2-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${IIOTV2_RABBITMQ_USER:?Set IIOTV2_RABBITMQ_USER in the env file}
+      RABBITMQ_DEFAULT_PASS: ${IIOTV2_RABBITMQ_PASS:?Set IIOTV2_RABBITMQ_PASS in the env file}
+      RABBITMQ_DEFAULT_VHOST: /
+    ports:
+      - "127.0.0.1:1884:1883"
+      - "127.0.0.1:15673:15672"
+      - "127.0.0.1:15676:15675"
+    volumes:
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - iiotv2_rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - iiotv2_net
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  ws:
+    build:
+      context: ./mini-services/iiot-ws
+      dockerfile: Dockerfile
+    container_name: iiotv2-ws
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      PORT: 3002
+      SIMULATOR_ENABLED: "false"
+      WS_ALLOWED_ORIGINS: https://iiot.elenio.id
+      RABBITMQ_HOST: iiotv2-rabbitmq
+      RABBITMQ_MQTT_PORT: 1883
+      RABBITMQ_AMQP_PORT: 5672
+      RABBITMQ_MGMT_PORT: 15672
+      RABBITMQ_USER: ${IIOTV2_RABBITMQ_USER:?Set IIOTV2_RABBITMQ_USER in the env file}
+      RABBITMQ_PASS: ${IIOTV2_RABBITMQ_PASS:?Set IIOTV2_RABBITMQ_PASS in the env file}
+    ports:
+      - "127.0.0.1:3004:3002"
+    networks:
+      - iiotv2_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3003/ | grep -q '\"status\":\"ok\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+networks:
+  iiotv2_net:
+    name: iiotv2_net
+    driver: bridge
+
+volumes:
+  iiotv2_rabbitmq_data:
+    name: iiotv2_rabbitmq_data

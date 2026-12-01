@@ -6,8 +6,8 @@ RUN bun install --frozen-lockfile
 
 COPY index.ts ./
 
-ENV PORT=3002
+ENV PORT=3002 NODE_ENV=production
 
 EXPOSE 3002
 
-CMD ["bun", "--hot", "index.ts"]
+CMD ["bun", "index.ts"]

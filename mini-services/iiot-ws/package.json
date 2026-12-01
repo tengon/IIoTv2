@@ -5,6 +5,7 @@
     "dev": "bun --hot index.ts"
   },
   "dependencies": {
+    "mqtt": "5.17.0",
     "socket.io": "^4.8.1"
   }
 }
